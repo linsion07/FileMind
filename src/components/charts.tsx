@@ -6,6 +6,7 @@ import type { ECharts, EChartsCoreOption } from "echarts/core";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { useChartColors } from "@/hooks/useResolvedTheme";
+import { motionDuration, useMotionPreferences } from "@/motion";
 import { weekdays, heatHours } from "@/data/mock";
 
 echarts.use([
@@ -32,11 +33,15 @@ export function EChart({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const chartRef = useRef<ECharts | null>(null);
+  const initialized = useRef(false);
+  const { enabled, reduced } = useMotionPreferences();
+  const animated = enabled && !reduced;
 
   useEffect(() => {
     if (!ref.current) return;
     const chart = echarts.init(ref.current, undefined, { renderer: "canvas" });
     chartRef.current = chart;
+    initialized.current = false;
     const observer = new ResizeObserver(() => chart.resize());
     observer.observe(ref.current);
     return () => {
@@ -47,8 +52,24 @@ export function EChart({
   }, []);
 
   useEffect(() => {
-    chartRef.current?.setOption(option, true);
-  }, [option]);
+    const chart = chartRef.current;
+    if (!chart) return;
+    // 首次加载整体初始化；后续更新走合并，复用 ECharts 自带的更新动画，
+    // 避免与 FluidMotion 重复驱动同一属性。
+    const next = {
+      animation: animated,
+      animationDuration: animated ? motionDuration.slow : 0,
+      animationDurationUpdate: animated ? motionDuration.smooth : 0,
+      animationEasingUpdate: "cubicOut",
+      ...option,
+    } as EChartsCoreOption;
+    if (initialized.current) {
+      chart.setOption(next);
+    } else {
+      chart.setOption(next, true);
+      initialized.current = true;
+    }
+  }, [option, animated]);
 
   return (
     <div
@@ -260,7 +281,7 @@ export function SegmentedBar({
             background: segment.color,
             marginRight: 1,
           }}
-          className="h-full transition-[width] duration-300 last:mr-0"
+          className="h-full transition-[width] duration-[var(--motion-smooth)] ease-[var(--motion-ease-standard)] last:mr-0"
         />
       ))}
     </div>

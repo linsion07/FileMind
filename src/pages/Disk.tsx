@@ -30,6 +30,7 @@ import {
   recentChanges,
 } from "@/data/mock";
 import { cn } from "@/lib/utils";
+import { AnimatedNumber } from "@/motion";
 import { toast, useAppStore } from "@/store/app";
 
 export default function Disk({ deviceId }: { deviceId: string }) {
@@ -120,16 +121,20 @@ export default function Disk({ deviceId }: { deviceId: string }) {
             <div className="flex items-baseline justify-between">
               <div className="flex items-baseline gap-1.5">
                 <span className="num text-[32px] font-semibold leading-9 tracking-[-0.03em] text-ink">
-                  {device.usedGB.toFixed(1)}
+                  <AnimatedNumber value={device.usedGB} format={(next) => next.toFixed(1)} />
                 </span>
                 <span className="text-xs text-ink-3">GB / {device.totalGB} GB</span>
               </div>
-              <span className="text-[11px] text-ink-2">可用 {freeGB.toFixed(1)} GB</span>
+              <span className="text-[11px] text-ink-2">
+                可用 <AnimatedNumber value={freeGB} format={(next) => next.toFixed(1)} /> GB
+              </span>
             </div>
             <Progress value={percent} height={8} className="mt-2.5" tone={percent > 85 ? "warning" : "brand"} />
             <div className="mt-4 mb-2 flex items-center justify-between">
               <span className="text-[11px] font-medium text-ink-2">文件类型分布（估算）</span>
-              <span className="text-[10.5px] text-ink-3">已用 {percent.toFixed(1)}%</span>
+              <span className="text-[10.5px] text-ink-3">
+                已用 <AnimatedNumber value={percent} format={(next) => next.toFixed(1)} />%
+              </span>
             </div>
             <SegmentedBar height={7} segments={segments} className="mb-3" />
           </div>

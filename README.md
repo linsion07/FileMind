@@ -13,7 +13,7 @@ FileMind 是一款面向 Windows 的 AI 智能文件与存储管理桌面应用�
 | 工作空间 | 文件管理 | 树形目录、列表/网格、面包屑、排序、右键菜单、详情面板 |
 | 工作空间 | 文件动态 | 点阵式柱状图、类型构成、设备来源、可筛选事件表 |
 | 智能管理 | 智能分类 | 分类规则、待归类队列、置信度、批量确认 |
-| 智能管理 | 缓存清理 | 风险分级表格、多选、模拟清理对话框 |
+| 智能管理 | 缓存清理 | 扫描/清理状态机、风险分级、多选、实时进度与部分成功结果 |
 | 智能管理 | 重复文件 | 重复组列表、文件对比、保留副本选择 |
 | 智能管理 | 空间分析 | 矩形树图、分类明细、最大目录与大文件 |
 | 存储设备 | 本地磁盘 C: / D: | 容量、健康状态、类型分布、占用目录 |
@@ -27,7 +27,7 @@ FileMind 是一款面向 Windows 的 AI 智能文件与存储管理桌面应用�
 - **前端**：React 19 + TypeScript 5.8（strict）+ Vite 6
 - **样式**：Tailwind CSS v4 + CSS Variables 设计令牌
 - **状态**：Zustand 5（含 persist）
-- **动效**：Motion for React + 自研 `FluidMotionAdapter` 接口（当前 CSS Transition 实现）
+- **动效**：自研 FluidMotion SDK（`@fluid-motion/core` 0.1.0）+ 统一 Motion Tokens（`src/motion`）
 - **图标**：Lucide React
 - **图表**：ECharts 5（按需求模块注册）
 
@@ -52,13 +52,15 @@ npm run tauri dev
 ```
 src/
 ├── components/
-│   ├── ui/              # 统一基础组件库（Button / Dialog / CustomSelect / motion …）
+│   ├── ui/              # 统一基础组件库（Button / Dialog / CustomSelect …）
 │   ├── charts.tsx       # ECharts 封装、热力图、Sparkline、分段进度条
 │   ├── fileIcons.tsx    # 文件类型图标
 │   └── layout.tsx       # 标题栏、侧边栏、工具栏、命令面板、页面头部
+├── motion/              # Motion Tokens、动画适配层、React hooks、FLIP 布局过渡、AnimatedNumber
 ├── pages/               # 14 个路由页面
 ├── data/mock.ts         # 模拟数据层（唯一数据源）
 ├── services/window.ts   # Tauri 窗口控制服务
+├── services/cleanup.ts  # 缓存扫描/清理服务契约（演示实现，正式版由 Rust 返回）
 ├── store/app.ts         # 应用状态与 Toast
 ├── hooks/               # 主题与图表配色
 ├── lib/                 # 格式化与工具函数

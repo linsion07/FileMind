@@ -63,10 +63,10 @@ FileMind 的设计目标是「极简 SaaS Dashboard + macOS 桌面应用质感�
 | Progress | 同上 | 4–8px 高，支持 5 种 tone |
 | Panel / PanelHeader | 同上 | `.panel`：白底 + 1px 边框 + 10px 圆角 |
 | TextInput | 同上 | 32px 高，聚焦时品牌色边框 |
-| Dialog | 同上 | Portal + 遮罩，`shadow-pop`，18ms 进/出场 |
-| Toast / ContextMenu | 同上 | 右下角堆叠 / 右键菜单 196px |
+| Dialog | 同上 | Portal + 遮罩，`shadow-pop`，200ms 进出场 |
+| Toast / ContextMenu | 同上 | 右下角堆叠 / 右键菜单 196px，进出场与列表重排走 FluidMotion |
 | **CustomSelect** | `ui/CustomSelect.tsx` | 图标 + 主副标题 + 对勾、搜索高亮、键盘导航、Portal、边缘翻转、ARIA |
-| FluidMotion | `ui/motion.ts` | `FluidMotionAdapter` 接口 + CSS Transition 默认实现 |
+| **Motion 系统** | `src/motion` | Tokens、`animateTo/FromTo`、presence/layer/press hooks、FLIP、AnimatedNumber |
 | EChart | `components/charts.tsx` | ECharts 封装，ResizeObserver 自适应 |
 | ActivityHeatmap | 同上 | 7×24 方块矩阵，悬停显示时段与次数 |
 | SegmentedBar | 同上 | 分段容量条，段间 1px 间隙 |
@@ -76,11 +76,31 @@ FileMind 的设计目标是「极简 SaaS Dashboard + macOS 桌面应用质感�
 | 场景 | 时长 / 曲线 |
 | --- | --- |
 | 导航项、按钮悬停 | 120–150ms，`ease` |
-| 页面切换 | 180–250ms，`cubic-bezier(0.2, 0.8, 0.2, 1)` |
-| 下拉/右键菜单 | 140ms，透明度 + 4px 位移 + 0.985 缩放 |
+| 页面切换 | 弹簧约 260ms（落在 180–280ms 区间） |
+| 下拉/右键菜单 | 进 200ms / 出 120ms，透明度 + 4px 位移 + 0.985 缩放 |
 | 侧边栏折叠 | 200ms，宽度过渡 |
+| 数字变化 | 200ms，帧内直接写 `textContent` |
+| 列表重排（FLIP） | 200ms，最多 40 个元素 |
+| Toast 进出场 | 进 200ms / 出 120ms |
+| 清理成功标记 | 圆环 640ms + 对勾 280ms（延迟 360ms），弹簧过冲约 5% |
 
-- 禁止弹跳、漂浮、无限循环动画。
+### 5.1 Motion Tokens
+
+唯一来源：`src/motion/tokens.ts`；CSS 同名变量在 `src/styles/index.css`，由 `tokens.test.ts` 校验一致。
+
+| 令牌 | 值 |
+| --- | --- |
+| Instant / Fast / Normal / Smooth / Slow / Success | 80 / 120 / 200 / 280 / 400 / 700 ms |
+| 缓动 standard | `cubic-bezier(0.2, 0.8, 0.2, 1)` |
+| 缓动 exit | `cubic-bezier(0.4, 0, 1, 1)` |
+| 弹簧 page | stiffness 700 / damping 53 / mass 1 |
+| 弹簧 success | stiffness 300 / damping 24 / mass 1 |
+| 位移 none / xs / sm / md / lg | 0 / 2 / 4 / 6 / 10 px |
+| 缩放 press / enter / exit | 0.98 / 0.985 / 0.99 |
+| 交错 tight / base / loose | 12 / 24 / 40 ms |
+
+- 禁止页面自定义时长、缓动、位移或缩放；新增动效先复用令牌，不足时在 Tokens 中扩展并同步 CSS 与测试。
+- 禁止弹跳、漂浮、无限循环动画；禁止彩带、烟花、大面积发光。
 - 必须响应 `reducedMotion` 与系统 `prefers-reduced-motion`。
 - 键盘可达：所有可点击元素有 `aria-label` 或可见文本；焦点环为品牌色 2px。
 

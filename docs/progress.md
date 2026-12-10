@@ -27,11 +27,25 @@
 | P8 | UI 基础组件自定义下拉框（CustomSelect） | 已完成 |
 | P9 | Tauri 2 工程骨架 | 已完成（未编译验证） |
 | P10 | 仓库与持续版本管理（Git + CI） | 已完成 |
-| P11 | Tauri 真实文件索引能力 | 未开始 |
-| P12 | 大模型 API 对接 | 未开始 |
-| P13 | Windows EXE 打包与发布 | 未开始 |
+| P11 | FluidMotion 动效系统与 Motion Tokens | 已完成 |
+| P12 | 缓存清理状态机与数据过渡 | 已完成 |
+| P13 | Tauri 真实文件索引能力 | 未开始 |
+| P14 | 大模型 API 对接 | 未开始 |
+| P15 | Windows EXE 打包与发布 | 未开始 |
 
 ## 近期完成（倒序）
+
+### 2026-12-10 · 全局动效升级（FluidMotion）
+
+- 新增 `src/motion/`：`tokens.ts`（时长/缓动/弹簧/位移/缩放/交错）、`engine.ts`（偏好读取、`animateTo` / `animateFromTo` / `animateNumber` / `setInstant` / 资源回收）、`hooks.ts`（presence / layer / press）、`layout.ts`（自研 FLIP）、`AnimatedNumber.tsx`。
+- 页面过渡统一为轻微位移 + 透明度 + 弹簧（约 260ms），支持打断；侧栏、工具栏不参与位移，无白屏闪烁。
+- 数据过渡：指标数字、磁盘容量、分类占比、进度条（`scaleX`）、热力图、ECharts 更新动画；首次加载与后续更新使用不同策略。
+- 组件动效：按钮按压、Segmented 指示器、Switch、Dialog、Toast、CustomSelect、右键菜单、侧栏分组展开折叠。
+- 缓存清理重写为六态状态机：扫描进度来自实际枚举条目，清理逐项返回结果，行淡出后列表 FLIP 重排，成功圆环 + 对勾绘制，部分失败展示原因。
+- 设置新增「界面动画」开关；`data-motion="off"` 与 `data-reduced-motion="true"` 均兜底压零。
+- 移除 `motion`（Motion for React）依赖与 `components/ui/motion.ts`。
+
+**验证（Chromium 1440×900）**：10 页标题与渲染正常；快速连续切页终态 `opacity=1 / transform=none`；页面过渡帧间隔 avg 6.54ms、p95 6.4ms、max 20.94ms；开启「减少动态效果」后 `data-reduced-motion="true"`，数字直接跳到目标值（无中间帧）；清理全流程（扫描 0→11、进度 0→80%、清理 11→2 行、部分成功 + 失败 2 项、释放 18.6 GB）；控制台无错误。
 
 ### 2026-12-10 · 仓库与 CI
 
@@ -71,12 +85,14 @@
 | 深色主题 | 通过（首页、设置、空间分析） |
 | 控制台错误 | 无 |
 | CustomSelect 交互用例 | 通过（见上文） |
+| 动效：页面过渡 / 数据过渡 / 清理状态机 | 通过（Chromium 观察值，非 Tauri 实测） |
+| `npm run test` | 通过（12 tests） |
 | GitHub Actions | 通过（Typecheck · Build · Test 41s；Rust compile check 3m43s） |
 | Tauri 真实窗口 | 未验证（本机无 Rust 工具链） |
 
 ## 下一步
 
-1. 安装 Rust + MSVC 后在真实 Tauri 窗口复核标题栏与下拉框。
-2. 增加 Vitest 覆盖核心纯函数与组件行为（当前仅格式化函数）。
-3. Tauri 端实现只读文件索引命令（`scan_directory`），保留演示数据开关。
+1. 安装 Rust + MSVC 后在真实 Tauri 窗口复核标题栏、下拉框与动效表现（含高刷与 WebView2）。
+2. Tauri 端实现只读文件索引命令（`scan_directory`），保留演示数据开关。
+3. 将 `src/services/cleanup.ts` 的扫描/清理契约接到 Rust 命令，用真实结果替换演示结果。
 4. 接入模型 API 前先完成密钥安全存储方案（系统钥匙串）。

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   ArrowRightLeft,
   ChevronDown,
@@ -39,6 +39,7 @@ import {
 } from "@/data/mock";
 import { formatBytes } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { motionDuration, useLayoutTransition } from "@/motion";
 import { toast, useAppStore } from "@/store/app";
 
 const folderScopes: Record<string, string[]> = {
@@ -67,6 +68,10 @@ export default function Files() {
   const [selectedId, setSelectedId] = useState<string | null>("f-1");
   const [detailOpen, setDetailOpen] = useState(true);
   const menu = useContextMenu<FileItem>();
+  const listRef = useRef<HTMLDivElement>(null);
+
+  // 排序 / 过滤后的列表重排过渡（仅视口内元素，最多 40 个）
+  useLayoutTransition(listRef, { duration: motionDuration.normal });
 
   const selected = files.find((file) => file.id === selectedId) ?? null;
 
@@ -275,7 +280,7 @@ export default function Files() {
             </div>
           </div>
 
-          <div className="scroll-thin flex-1 overflow-auto">
+          <div ref={listRef} className="scroll-thin flex-1 overflow-auto">
             {view === "list" ? (
               <table className="w-full min-w-[500px] border-collapse">
                 <thead className="sticky top-0 z-10 bg-panel">
@@ -291,6 +296,7 @@ export default function Files() {
                   {visibleFiles.map((file) => (
                     <tr
                       key={file.id}
+                      data-motion-key={`list-${file.id}`}
                       onClick={() => select(file)}
                       onDoubleClick={() => toast("演示模式", `将打开「${file.name}」。`)}
                       onContextMenu={(event) => {
@@ -333,6 +339,7 @@ export default function Files() {
                 {visibleFiles.map((file) => (
                   <button
                     key={file.id}
+                    data-motion-key={`grid-${file.id}`}
                     type="button"
                     onClick={() => select(file)}
                     onContextMenu={(event) => {
@@ -453,14 +460,13 @@ export default function Files() {
         ) : null}
       </div>
 
-      {menu.state ? (
-        <ContextMenu
-          x={menu.state.x}
-          y={menu.state.y}
-          items={menuItems(menu.state.target)}
-          onClose={() => menu.setState(null)}
-        />
-      ) : null}
+      <ContextMenu
+        open={menu.open}
+        x={menu.last?.x ?? 0}
+        y={menu.last?.y ?? 0}
+        items={menu.last ? menuItems(menu.last.target) : []}
+        onClose={() => menu.setState(null)}
+      />
 
       {!detailOpen && selected ? (
         <button

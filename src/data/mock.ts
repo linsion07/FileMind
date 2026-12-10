@@ -662,6 +662,8 @@ export interface CacheItem {
   risk: RiskLevel;
   lastUsed: string;
   suggestion: string;
+  /** 演示数据：标记该项在模拟清理时失败的原因 */
+  demoBlocked?: string;
 }
 
 export const cacheItems: CacheItem[] = [
@@ -691,6 +693,7 @@ export const cacheItems: CacheItem[] = [
     risk: "caution",
     lastUsed: "3 天前",
     suggestion: "媒体缓存清理后，旧项目首次打开会变慢。",
+    demoBlocked: "Premiere Pro 正在运行，文件被占用（演示）",
   },
   {
     id: "c-4",
@@ -754,6 +757,7 @@ export const cacheItems: CacheItem[] = [
     risk: "safe",
     lastUsed: "今天",
     suggestion: "缩略图缓存，清理后浏览图片时会重新生成。",
+    demoBlocked: "缩略图缓存被资源管理器占用（演示）",
   },
   {
     id: "c-11",

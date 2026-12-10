@@ -4,6 +4,28 @@
 
 ## [Unreleased]
 
+### 新增
+
+- 接入自研 FluidMotion SDK（`@fluid-motion/core` 0.1.0），新增 `src/motion/`：Motion Tokens、统一动画适配层、React hooks、FLIP 布局过渡与 `AnimatedNumber`。
+- 全局页面过渡：10 个页面统一轻微位移 + 透明度 + 弹簧，支持快速切页打断且终态稳定。
+- 数据变化动画：指标数字、磁盘容量、分类占比、进度条、热力图与 ECharts 更新过渡。
+- 缓存清理完整状态机：待扫描 → 扫描中 → 扫描完成 → 确认 → 清理中 → 清理结果；真实枚举进度、逐项清理、已处理行淡出与列表平滑重排、成功圆环与对勾绘制、部分失败详情。
+- 设置新增「界面动画」全局开关，与「减少动态效果」共同控制动效与图表动画。
+
+### 变更
+
+- 基础组件动效统一走 `src/motion`：按钮按压、Segmented 指示器、Switch、Dialog、Toast、CustomSelect、右键菜单、侧栏折叠。
+- 移除 `motion`（Motion for React）依赖与 `components/ui/motion.ts`，不再使用 `AnimatePresence`。
+
+### 修复
+
+- 清理结果区分「全部成功」与「部分成功」，失败项展示原因，不把演示结果冒充真实清理。
+
+### 性能
+
+- 动画优先使用 `transform` / `opacity`，列表 FLIP 最多处理 40 个元素，避免为大列表创建动画实例。
+- ECharts 首次初始化与后续更新采用不同策略，复用内置更新动画，避免重复驱动同一属性。
+
 ### 计划中
 
 - Tauri 真实文件系统能力（只读索引）

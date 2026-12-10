@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import type { EChartsOption } from "echarts";
 import { Archive, ArrowRight, FolderOpen, HardDrive, Server, TrendingUp, Usb } from "lucide-react";
 import { PageHeader } from "@/components/layout";
@@ -16,6 +16,7 @@ import {
   spaceTree,
 } from "@/data/mock";
 import { formatGB } from "@/lib/format";
+import { AnimatedNumber } from "@/motion";
 import { cn } from "@/lib/utils";
 import { toast, useAppStore } from "@/store/app";
 
@@ -149,7 +150,12 @@ export default function Space() {
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
         <Stat label="已用空间" value={localUsedGB.toFixed(1)} unit="GB" note="本机磁盘合计" />
         <Stat label="最大目录" value="186.4" unit="GB" note="AppData · 应用数据" />
-        <Stat label={`近 ${range === "30d" ? "30 天" : range === "90d" ? "90 天" : "1 年"}增长`} value={`+${growth}`} unit="GB" note="主要由媒体与缓存贡献" />
+        <Stat
+          label={`近 ${range === "30d" ? "30 天" : range === "90d" ? "90 天" : "1 年"}增长`}
+          value={<AnimatedNumber value={growth} format={(next) => `+${next.toFixed(1)}`} />}
+          unit="GB"
+          note="主要由媒体与缓存贡献"
+        />
         <Stat label="可归档空间" value="76.3" unit="GB" note="建议迁移至 NAS" />
       </div>
 
@@ -198,13 +204,20 @@ export default function Space() {
           <div className="px-4">
             <div className="flex items-baseline gap-1.5">
               <span className="num text-[26px] font-semibold leading-8 tracking-[-0.02em] text-ink">
-                {focusCategory.sizeGB.toFixed(1)}
+                <AnimatedNumber value={focusCategory.sizeGB} format={(next) => next.toFixed(1)} />
               </span>
-              <span className="text-xs text-ink-3">GB · 占已用 {((focusCategory.sizeGB / localUsedGB) * 100).toFixed(1)}%</span>
+              <span className="text-xs text-ink-3">
+                GB · 占已用{" "}
+                <AnimatedNumber
+                  value={(focusCategory.sizeGB / localUsedGB) * 100}
+                  format={(next) => next.toFixed(1)}
+                />
+                %
+              </span>
             </div>
             <div className="mt-2 flex h-1.5 w-full overflow-hidden rounded-full bg-line-soft">
               <div
-                className="h-full rounded-full"
+                className="h-full rounded-full transition-[width] duration-[var(--motion-smooth)] ease-[var(--motion-ease-standard)]"
                 style={{
                   width: `${(focusCategory.sizeGB / localUsedGB) * 100}%`,
                   background: focusCategory.color,
@@ -334,7 +347,7 @@ export default function Space() {
   );
 }
 
-function Stat({ label, value, unit, note }: { label: string; value: string; unit: string; note: string }) {
+function Stat({ label, value, unit, note }: { label: string; value: ReactNode; unit: string; note: string }) {
   return (
     <Panel className="px-4 py-3">
       <div className="text-[11.5px] text-ink-2">{label}</div>
