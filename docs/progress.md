@@ -71,6 +71,7 @@
 | 深色主题 | 通过（首页、设置、空间分析） |
 | 控制台错误 | 无 |
 | CustomSelect 交互用例 | 通过（见上文） |
+| GitHub Actions | 通过（Typecheck · Build · Test 41s；Rust compile check 3m43s） |
 | Tauri 真实窗口 | 未验证（本机无 Rust 工具链） |
 
 ## 下一步
