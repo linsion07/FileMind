@@ -115,7 +115,7 @@ chore(ci): 增加类型检查与构建流水线
 
 ## 7. 当前已知限制
 
-- 本机已具备 Rust 1.100.1 + VS 2022 Build Tools + WebView2，`npm run tauri dev` 可运行并完成真实窗口验证；CI 仍只执行 `cargo check`。
+- 本机已具备 Rust 1.100.1 + VS 2022 Build Tools + WebView2，`npm run tauri dev` 可运行并完成真实窗口验证；CI 仍只执行 `cargo check`，但其 `rust` job 必须运行在 `windows-latest`（后端调用 `windows` crate 与 `std::os::windows`，Linux 无法编译）。
 - 真实能力清单：卷枚举、单层目录浏览、目录扫描（进度/暂停/取消/错误跳过）；AI 模型列表、连接测试、对话与取消、凭据读写（OpenAI / OpenAI Compatible / Anthropic / Gemini / Ollama）；AI 助手本地优先判定、缓存、用量与额度；缓存位置扫描、清理预览、隔离、恢复与永久删除（Rust）。SMART、索引数据库、分类与重复文件整理尚未接入。
 - 清理界面尚未在真实 Tauri 窗口完成人工端到端验收（Rust 单测已在临时目录通过），文档不得据此宣称界面级验收通过；隔离区位于应用数据目录而非 Windows 回收站，删除隔离副本前需保留 `manifest.json`。
 - AI 真实对话尚未用有效凭据在 Tauri 窗口完成端到端验证；不支持流式输出，对话为单轮且不发送历史正文；同类问题聚合目前只在前端分组展示，未合并为批量请求。
