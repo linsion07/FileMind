@@ -112,6 +112,8 @@ export default function Settings() {
   const setTheme = useAppStore((state) => state.setTheme);
   const reducedMotion = useAppStore((state) => state.reducedMotion);
   const setReducedMotion = useAppStore((state) => state.setReducedMotion);
+  const motionEnabled = useAppStore((state) => state.motionEnabled);
+  const setMotionEnabled = useAppStore((state) => state.setMotionEnabled);
 
   const [section, setSection] = useState<SectionId>("appearance");
   const [autoScan, setAutoScan] = useState(true);
@@ -204,7 +206,14 @@ export default function Settings() {
                   })}
                 </div>
               </Row>
-              <Row label="减少动态效果" description="关闭页面过渡、图表动画与悬停缩放。">
+              <Row label="界面动画" description="关闭后页面过渡、组件动效与图表动画全部直接到位。">
+                <Switch
+                  checked={motionEnabled}
+                  onChange={setMotionEnabled}
+                  label="界面动画"
+                />
+              </Row>
+              <Row label="减少动态效果" description="保留必要的淡入淡出，去掉位移、缩放与数字滚动。">
                 <Switch
                   checked={reducedMotion}
                   onChange={setReducedMotion}

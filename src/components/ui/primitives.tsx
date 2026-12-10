@@ -1,10 +1,11 @@
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { AlertTriangle, CheckCircle2, Info, X } from "lucide-react";
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type ButtonHTMLAttributes,
@@ -13,6 +14,20 @@ import {
 import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
 import { useToastStore, type ToastItem } from "@/store/app";
+import {
+  animateTo,
+  motionDistance,
+  motionDuration,
+  motionEasing,
+  motionScale,
+  setInstant,
+  useLayerMotion,
+  useLayoutTransition,
+  usePresenceMotion,
+  usePressMotion,
+  type MotionHandle,
+  type PresenceMotion,
+} from "@/motion";
 
 /* ------------------------------------------------------------------ */
 /* Button                                                              */
@@ -52,16 +67,22 @@ export function Button({
   children,
   ...rest
 }: ButtonProps) {
+  const press = usePressMotion();
   return (
     <button
       type="button"
+      {...rest}
+      ref={press.ref}
+      onPointerDown={press.onPointerDown}
+      onPointerUp={press.onPointerUp}
+      onPointerLeave={press.onPointerLeave}
+      onPointerCancel={press.onPointerCancel}
       className={cn(
         "inline-flex select-none items-center justify-center font-medium transition-[background-color,color,filter,opacity] duration-150 disabled:pointer-events-none disabled:opacity-45",
         buttonVariants[variant],
         buttonSizes[size],
         className,
       )}
-      {...rest}
     >
       {icon ? <span className="[&>svg]:size-3.5 shrink-0">{icon}</span> : null}
       {children}
@@ -84,17 +105,23 @@ export function IconButton({
   icon: ReactNode;
   active?: boolean;
 }) {
+  const press = usePressMotion();
   return (
     <button
       type="button"
       aria-label={label}
       data-tip={label}
+      {...rest}
+      ref={press.ref}
+      onPointerDown={press.onPointerDown}
+      onPointerUp={press.onPointerUp}
+      onPointerLeave={press.onPointerLeave}
+      onPointerCancel={press.onPointerCancel}
       className={cn(
         "tip inline-flex size-7 shrink-0 items-center justify-center rounded-[6px] border border-transparent text-ink-2 transition-colors duration-150 hover:bg-hover hover:text-ink active:bg-active disabled:pointer-events-none disabled:opacity-40",
         active && "bg-active text-ink",
         className,
       )}
-      {...rest}
     >
       <span className="[&>svg]:size-4">{icon}</span>
     </button>
@@ -123,19 +150,50 @@ export function Segmented<T extends string>({
   size?: "sm" | "md";
   className?: string;
 }) {
+  const indicatorRef = useRef<HTMLSpanElement>(null);
+  const buttons = useRef(new Map<T, HTMLButtonElement>());
+  const last = useRef({ value, left: -1, width: -1 });
+
+  // 选中指示器跟随当前选项：切换选项时过渡，尺寸变化时直接定位
+  useLayoutEffect(() => {
+    const indicator = indicatorRef.current;
+    const button = buttons.current.get(value);
+    if (!indicator || !button) return;
+    const left = button.offsetLeft;
+    const width = button.offsetWidth;
+    const previous = last.current;
+    if (previous.left < 0) {
+      setInstant(indicator, { translateX: left, width });
+    } else if (previous.value !== value) {
+      animateTo(indicator, { translateX: left, width }, { duration: motionDuration.normal });
+    } else if (previous.left !== left || previous.width !== width) {
+      setInstant(indicator, { translateX: left, width });
+    }
+    last.current = { value, left, width };
+  });
+
   return (
     <div
       role="tablist"
       className={cn(
-        "inline-flex items-center rounded-[7px] border border-line bg-panel-alt p-0.5",
+        "relative inline-flex items-center rounded-[7px] border border-line bg-panel-alt p-0.5",
         className,
       )}
     >
+      <span
+        ref={indicatorRef}
+        aria-hidden
+        className="pointer-events-none absolute inset-y-0.5 left-0 rounded-[5px] bg-panel shadow-[0_1px_1px_rgb(0_0_0/0.06)]"
+      />
       {options.map((option) => {
         const selected = option.value === value;
         return (
           <button
             key={option.value}
+            ref={(node) => {
+              if (node) buttons.current.set(option.value, node);
+              else buttons.current.delete(option.value);
+            }}
             role="tab"
             aria-selected={selected}
             type="button"
@@ -143,9 +201,7 @@ export function Segmented<T extends string>({
             className={cn(
               "relative rounded-[5px] font-medium transition-colors duration-150",
               size === "sm" ? "h-6 px-2 text-[11px]" : "h-[26px] px-2.5 text-xs",
-              selected
-                ? "bg-panel text-ink shadow-[0_1px_1px_rgb(0_0_0/0.06)]"
-                : "text-ink-2 hover:text-ink",
+              selected ? "text-ink" : "text-ink-2 hover:text-ink",
             )}
           >
             {option.label}
@@ -211,6 +267,34 @@ export function Switch({
   disabled?: boolean;
 }) {
   const id = useId();
+  const thumbRef = useRef<HTMLSpanElement>(null);
+  const handle = useRef<MotionHandle | null>(null);
+  const applied = useRef<number | null>(null);
+  const offset = 15;
+
+  useLayoutEffect(() => {
+    const thumb = thumbRef.current;
+    if (!thumb) return;
+    const target = checked ? offset : 0;
+    // 首次挂载直接到位，后续变化才过渡
+    if (applied.current === null) {
+      applied.current = target;
+      setInstant(thumb, { translateX: target });
+      return;
+    }
+    if (applied.current === target) return;
+    applied.current = target;
+    handle.current?.cancel();
+    handle.current = animateTo(thumb, { translateX: target }, { duration: motionDuration.fast });
+  }, [checked]);
+
+  useEffect(
+    () => () => {
+      handle.current?.cancel();
+    },
+    [],
+  );
+
   return (
     <button
       id={id}
@@ -227,13 +311,9 @@ export function Switch({
           : "border-line-strong bg-panel-alt hover:border-ink-3",
       )}
     >
-      <motion.span
-        layout
-        transition={{ type: "tween", duration: 0.15, ease: [0.2, 0.8, 0.2, 1] }}
-        className={cn(
-          "block size-[14px] rounded-full bg-white shadow-[0_1px_2px_rgb(0_0_0/0.25)]",
-          checked ? "ml-[17px]" : "ml-[2px]",
-        )}
+      <span
+        ref={thumbRef}
+        className="ml-[2px] block size-[14px] rounded-full bg-white shadow-[0_1px_2px_rgb(0_0_0/0.25)]"
       />
     </button>
   );
@@ -312,6 +392,34 @@ export function Progress({
     danger: "var(--c-danger)",
     neutral: "var(--c-ink-3)",
   };
+
+  const barRef = useRef<HTMLDivElement>(null);
+  const handle = useRef<MotionHandle | null>(null);
+  const applied = useRef<number | null>(null);
+  const ratio = Math.max(0, Math.min(100, value)) / 100;
+
+  // 进度条用 scaleX 过渡，避免每帧触发布局；首次挂载直接到位
+  useLayoutEffect(() => {
+    const bar = barRef.current;
+    if (!bar) return;
+    if (applied.current === null) {
+      applied.current = ratio;
+      setInstant(bar, { scaleX: ratio });
+      return;
+    }
+    if (applied.current === ratio) return;
+    applied.current = ratio;
+    handle.current?.cancel();
+    handle.current = animateTo(bar, { scaleX: ratio }, { duration: motionDuration.smooth });
+  }, [ratio]);
+
+  useEffect(
+    () => () => {
+      handle.current?.cancel();
+    },
+    [],
+  );
+
   return (
     <div
       className={cn("w-full overflow-hidden rounded-full bg-line-soft", className)}
@@ -321,11 +429,9 @@ export function Progress({
       aria-valuemin={0}
       aria-valuemax={100}
     >
-      <motion.div
-        initial={false}
-        animate={{ width: `${Math.max(0, Math.min(100, value))}%` }}
-        transition={{ duration: 0.35, ease: [0.2, 0.8, 0.2, 1] }}
-        className="h-full rounded-full"
+      <div
+        ref={barRef}
+        className="h-full w-full origin-left rounded-full"
         style={{ background: colors[tone] }}
       />
     </div>
@@ -441,8 +547,24 @@ interface DialogProps {
   width?: number;
 }
 
+const dialogMotion: PresenceMotion = {
+  enter: {
+    from: { opacity: 0, scale: motionScale.enter, translateY: -motionDistance.md },
+    to: { opacity: 1, scale: 1, translateY: 0 },
+    transition: { duration: motionDuration.normal },
+  },
+  exit: {
+    to: { opacity: 0, scale: motionScale.exit, translateY: -motionDistance.sm },
+    transition: { duration: motionDuration.fast, easing: motionEasing.exit },
+  },
+};
+
 export function Dialog({ open, onClose, title, description, children, footer, width = 420 }: DialogProps) {
-  const reduce = useReducedMotion();
+  const { mounted, panelRef, backdropRef } = useLayerMotion<HTMLDivElement, HTMLButtonElement>(
+    open,
+    { panel: dialogMotion },
+  );
+
   useEffect(() => {
     if (!open) return;
     const onKey = (event: KeyboardEvent) => {
@@ -452,45 +574,35 @@ export function Dialog({ open, onClose, title, description, children, footer, wi
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose]);
 
+  if (!mounted) return null;
+
   return createPortal(
-    <AnimatePresence>
-      {open ? (
-        <motion.div
-          className="fixed inset-0 z-[80] flex items-start justify-center pt-[14vh]"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: reduce ? 0 : 0.16 }}
-        >
-          <button
-            type="button"
-            aria-label="关闭对话框"
-            className="absolute inset-0 bg-[var(--overlay)]"
-            onClick={onClose}
-          />
-          <motion.div
-            role="dialog"
-            aria-modal="true"
-            aria-label={title}
-            className="relative z-10 overflow-hidden rounded-[12px] border border-line bg-panel shadow-pop"
-            style={{ width }}
-            initial={reduce ? false : { opacity: 0, scale: 0.98, y: -6 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={reduce ? undefined : { opacity: 0, scale: 0.985, y: -4 }}
-            transition={{ duration: 0.18, ease: [0.2, 0.8, 0.2, 1] }}
-          >
-            <div className="px-5 pt-5">
-              <h2 className="text-[15px] font-semibold text-ink">{title}</h2>
-              {description ? <p className="mt-1.5 text-[12.5px] leading-relaxed text-ink-2">{description}</p> : null}
-            </div>
-            {children ? <div className="px-5 pt-4">{children}</div> : null}
-            <div className="mt-5 flex items-center justify-end gap-2 border-t border-line-soft bg-panel-alt px-5 py-3">
-              {footer}
-            </div>
-          </motion.div>
-        </motion.div>
-      ) : null}
-    </AnimatePresence>,
+    <div className="fixed inset-0 z-[80] flex items-start justify-center pt-[14vh]">
+      <button
+        ref={backdropRef}
+        type="button"
+        aria-label="关闭对话框"
+        className="absolute inset-0 bg-[var(--overlay)] opacity-0"
+        onClick={onClose}
+      />
+      <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        className="relative z-10 overflow-hidden rounded-[12px] border border-line bg-panel shadow-pop"
+        style={{ width }}
+      >
+        <div className="px-5 pt-5">
+          <h2 className="text-[15px] font-semibold text-ink">{title}</h2>
+          {description ? <p className="mt-1.5 text-[12.5px] leading-relaxed text-ink-2">{description}</p> : null}
+        </div>
+        {children ? <div className="px-5 pt-4">{children}</div> : null}
+        <div className="mt-5 flex items-center justify-end gap-2 border-t border-line-soft bg-panel-alt px-5 py-3">
+          {footer}
+        </div>
+      </div>
+    </div>,
     document.body,
   );
 }
@@ -513,43 +625,111 @@ const toastColors: Record<NonNullable<ToastItem["tone"]>, string> = {
   danger: "text-danger",
 };
 
+const toastMotion: PresenceMotion = {
+  enter: {
+    from: { opacity: 0, translateY: motionDistance.lg, scale: motionScale.enter },
+    to: { opacity: 1, translateY: 0, scale: 1 },
+    transition: { duration: motionDuration.normal },
+  },
+  exit: {
+    to: { opacity: 0, translateY: motionDistance.sm, scale: motionScale.exit },
+    transition: { duration: motionDuration.fast, easing: motionEasing.exit },
+  },
+};
+
+function ToastCard({
+  item,
+  open,
+  onDismiss,
+  onExited,
+}: {
+  item: ToastItem;
+  open: boolean;
+  onDismiss: (id: number) => void;
+  onExited: (id: number) => void;
+}) {
+  const { mounted, ref } = usePresenceMotion<HTMLDivElement>(open, toastMotion);
+
+  useEffect(() => {
+    if (!open && !mounted) onExited(item.id);
+  }, [open, mounted, item.id, onExited]);
+
+  if (!mounted) return null;
+
+  return (
+    <div
+      ref={ref}
+      data-motion-key={String(item.id)}
+      className="pointer-events-auto flex items-start gap-2.5 rounded-[9px] border border-line bg-panel px-3.5 py-3 shadow-pop"
+    >
+      <span className={cn("mt-0.5 [&>svg]:size-4", toastColors[item.tone ?? "default"])}>
+        {toastIcons[item.tone ?? "default"]}
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="text-[12.5px] font-medium text-ink">{item.title}</div>
+        {item.description ? (
+          <div className="mt-0.5 text-[11.5px] leading-relaxed text-ink-2">{item.description}</div>
+        ) : null}
+      </div>
+      <button
+        type="button"
+        onClick={() => onDismiss(item.id)}
+        className="-mr-1 -mt-0.5 flex size-6 items-center justify-center rounded-[5px] text-ink-3 hover:bg-hover hover:text-ink"
+        aria-label="关闭提示"
+      >
+        <X className="size-3.5" />
+      </button>
+    </div>
+  );
+}
+
+interface ToastEntry {
+  item: ToastItem;
+  open: boolean;
+}
+
 export function ToastViewport() {
   const toasts = useToastStore((state) => state.toasts);
   const dismiss = useToastStore((state) => state.dismiss);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [entries, setEntries] = useState<ToastEntry[]>([]);
+
+  // 渲染期同步列表：新提示直接进入，被移除的保留为 open=false 播放退场，
+  // 避免先卸载再挂载导致退场动画丢失。
+  const liveIds = new Set(toasts.map((item) => item.id));
+  const knownIds = new Set(entries.map((entry) => entry.item.id));
+  const added = toasts.filter((item) => !knownIds.has(item.id));
+  const closing = entries.some((entry) => entry.open && !liveIds.has(entry.item.id));
+  if (added.length || closing) {
+    const next = entries
+      .map((entry) => {
+        const open = liveIds.has(entry.item.id);
+        return entry.open === open ? entry : { item: entry.item, open };
+      })
+      .concat(added.map((item) => ({ item, open: true })));
+    setEntries(next);
+  }
+
+  const onExited = useCallback((id: number) => {
+    setEntries((current) => current.filter((entry) => entry.item.id !== id));
+  }, []);
+
+  useLayoutTransition(containerRef, { duration: motionDuration.normal });
 
   return createPortal(
-    <div className="pointer-events-none fixed bottom-4 right-4 z-[90] flex w-[340px] flex-col gap-2">
-      <AnimatePresence initial={false}>
-        {toasts.map((item) => (
-          <motion.div
-            key={item.id}
-            layout
-            initial={{ opacity: 0, y: 8, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 4, scale: 0.985 }}
-            transition={{ duration: 0.18, ease: [0.2, 0.8, 0.2, 1] }}
-            className="pointer-events-auto flex items-start gap-2.5 rounded-[9px] border border-line bg-panel px-3.5 py-3 shadow-pop"
-          >
-            <span className={cn("mt-0.5 [&>svg]:size-4", toastColors[item.tone ?? "default"])}>
-              {toastIcons[item.tone ?? "default"]}
-            </span>
-            <div className="min-w-0 flex-1">
-              <div className="text-[12.5px] font-medium text-ink">{item.title}</div>
-              {item.description ? (
-                <div className="mt-0.5 text-[11.5px] leading-relaxed text-ink-2">{item.description}</div>
-              ) : null}
-            </div>
-            <button
-              type="button"
-              onClick={() => dismiss(item.id)}
-              className="-mr-1 -mt-0.5 flex size-6 items-center justify-center rounded-[5px] text-ink-3 hover:bg-hover hover:text-ink"
-              aria-label="关闭提示"
-            >
-              <X className="size-3.5" />
-            </button>
-          </motion.div>
-        ))}
-      </AnimatePresence>
+    <div
+      ref={containerRef}
+      className="pointer-events-none fixed bottom-4 right-4 z-[90] flex w-[340px] flex-col gap-2"
+    >
+      {entries.map((entry) => (
+        <ToastCard
+          key={entry.item.id}
+          item={entry.item}
+          open={entry.open}
+          onDismiss={dismiss}
+          onExited={onExited}
+        />
+      ))}
     </div>,
     document.body,
   );
@@ -566,7 +746,10 @@ interface ContextMenuState {
 
 export function useContextMenu<T>() {
   const [state, setState] = useState<(ContextMenuState & { target: T }) | null>(null);
+  const last = useRef<(ContextMenuState & { target: T }) | null>(null);
   const ref = useRef<HTMLDivElement>(null);
+
+  if (state) last.current = state;
 
   useEffect(() => {
     if (!state) return;
@@ -581,7 +764,7 @@ export function useContextMenu<T>() {
     };
   }, [state]);
 
-  return { state, setState, ref };
+  return { state, open: state !== null, last: last.current, setState, ref };
 }
 
 export interface MenuItem {
@@ -593,23 +776,38 @@ export interface MenuItem {
   onSelect: () => void;
 }
 
+const contextMenuMotion: PresenceMotion = {
+  enter: {
+    from: { opacity: 0, scale: motionScale.enter, translateY: -motionDistance.xs },
+    to: { opacity: 1, scale: 1, translateY: 0 },
+    transition: { duration: motionDuration.fast },
+  },
+  exit: {
+    to: { opacity: 0, scale: motionScale.exit },
+    transition: { duration: motionDuration.instant, easing: motionEasing.exit },
+  },
+};
+
 export function ContextMenu({
+  open,
   x,
   y,
   items,
   onClose,
 }: {
+  open: boolean;
   x: number;
   y: number;
   items: MenuItem[];
   onClose: () => void;
 }) {
-  const reduce = useReducedMotion();
+  const { mounted, ref } = usePresenceMotion<HTMLDivElement>(open, contextMenuMotion);
+
+  if (!mounted) return null;
+
   return createPortal(
-    <motion.div
-      initial={reduce ? false : { opacity: 0, scale: 0.98, y: -2 }}
-      animate={{ opacity: 1, scale: 1, y: 0 }}
-      transition={{ duration: 0.13, ease: [0.2, 0.8, 0.2, 1] }}
+    <div
+      ref={ref}
       className="fixed z-[70] w-[196px] overflow-hidden rounded-[8px] border border-line bg-panel p-1 shadow-pop"
       style={{ left: Math.min(x, window.innerWidth - 208), top: Math.min(y, window.innerHeight - 260) }}
       onClick={(event) => event.stopPropagation()}
@@ -635,7 +833,7 @@ export function ContextMenu({
           {item.hint ? <span className="text-[10px] text-ink-3">{item.hint}</span> : null}
         </button>
       ))}
-    </motion.div>,
+    </div>,
     document.body,
   );
 }

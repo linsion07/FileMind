@@ -22,6 +22,10 @@ interface AppState {
   reducedMotion: boolean;
   setReducedMotion: (value: boolean) => void;
 
+  /** 全局动画开关；关闭后所有动画直接落到目标状态 */
+  motionEnabled: boolean;
+  setMotionEnabled: (value: boolean) => void;
+
   commandOpen: boolean;
   setCommandOpen: (open: boolean) => void;
 
@@ -58,6 +62,9 @@ export const useAppStore = create<AppState>()(
       reducedMotion: false,
       setReducedMotion: (value) => set({ reducedMotion: value }),
 
+      motionEnabled: true,
+      setMotionEnabled: (value) => set({ motionEnabled: value }),
+
       commandOpen: false,
       setCommandOpen: (open) => set({ commandOpen: open }),
 
@@ -73,6 +80,7 @@ export const useAppStore = create<AppState>()(
         sidebarCollapsed: state.sidebarCollapsed,
         groups: state.groups,
         reducedMotion: state.reducedMotion,
+        motionEnabled: state.motionEnabled,
       }),
     },
   ),

@@ -1,4 +1,3 @@
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   ChevronDown,
   ChevronLeft,
@@ -11,7 +10,7 @@ import {
   Square,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useAppStore, toast } from "@/store/app";
 import { cn } from "@/lib/utils";
 import {
@@ -24,6 +23,17 @@ import {
 } from "@/navigation";
 import { APP_VERSION } from "@/data/mock";
 import { Badge } from "@/components/ui";
+import {
+  animateFromTo,
+  animateTo,
+  motionDistance,
+  motionDuration,
+  motionEasing,
+  motionScale,
+  useLayerMotion,
+  type MotionHandle,
+  type PresenceMotion,
+} from "@/motion";
 import {
   closeWindow,
   minimizeWindow,
@@ -124,12 +134,11 @@ export function Sidebar() {
   const collapsed = useAppStore((state) => state.sidebarCollapsed);
   const groups = useAppStore((state) => state.groups);
   const toggleGroup = useAppStore((state) => state.toggleGroup);
-  const reduce = useReducedMotion();
 
   return (
     <aside
       className={cn(
-        "flex shrink-0 flex-col overflow-hidden border-r border-line bg-sidebar transition-[width] duration-200 ease-[cubic-bezier(0.2,0.8,0.2,1)]",
+        "flex shrink-0 flex-col overflow-hidden border-r border-line bg-sidebar transition-[width] duration-[var(--motion-normal)] ease-[var(--motion-ease-standard)]",
         collapsed ? "w-16" : "w-56",
       )}
     >
@@ -158,27 +167,17 @@ export function Sidebar() {
                   />
                 </button>
               )}
-              <AnimatePresence initial={false}>
-                {open ? (
-                  <motion.div
-                    initial={reduce ? false : { height: 0, opacity: 0 }}
-                    animate={{ height: "auto", opacity: 1 }}
-                    exit={reduce ? undefined : { height: 0, opacity: 0 }}
-                    transition={{ duration: 0.18, ease: [0.2, 0.8, 0.2, 1] }}
-                    className="overflow-hidden"
-                  >
-                    {group.items.map((item) => (
-                      <NavRow
-                        key={item.id}
-                        item={item}
-                        active={route === item.id}
-                        collapsed={collapsed}
-                        onSelect={() => navigate(item.id)}
-                      />
-                    ))}
-                  </motion.div>
-                ) : null}
-              </AnimatePresence>
+              <NavGroupBody open={open}>
+                {group.items.map((item) => (
+                  <NavRow
+                    key={item.id}
+                    item={item}
+                    active={route === item.id}
+                    collapsed={collapsed}
+                    onSelect={() => navigate(item.id)}
+                  />
+                ))}
+              </NavGroupBody>
             </div>
           );
         })}
@@ -209,6 +208,95 @@ export function Sidebar() {
         </div>
       </div>
     </aside>
+  );
+}
+
+function NavGroupBody({ open, children }: { open: boolean; children: ReactNode }) {
+  const [mounted, setMounted] = useState(open);
+  const ref = useRef<HTMLDivElement>(null);
+  const handle = useRef<MotionHandle | null>(null);
+  const pendingEnter = useRef(false);
+  const sequence = useRef(0);
+
+  useLayoutEffect(() => {
+    const element = ref.current;
+
+    if (!mounted) {
+      handle.current = null;
+      if (open) {
+        pendingEnter.current = true;
+        setMounted(true);
+      }
+      return;
+    }
+    if (!element) return;
+
+    if (open) {
+      // 初始已展开（既无待播放进场也无进行中的动画）时不播放动画
+      if (!pendingEnter.current && handle.current === null) return;
+
+      const height = element.scrollHeight;
+      const interrupting = !pendingEnter.current;
+      const token = ++sequence.current;
+      handle.current?.cancel();
+      const clear = () => {
+        if (sequence.current !== token) return;
+        handle.current = null;
+        element.style.height = "";
+      };
+
+      if (interrupting) {
+        handle.current = animateTo(
+          element,
+          { height, opacity: 1 },
+          { duration: motionDuration.normal },
+          { onFinish: clear, onCancel: clear },
+        );
+      } else {
+        pendingEnter.current = false;
+        void animateFromTo(
+          element,
+          { height: 0, opacity: 0 },
+          { height, opacity: 1 },
+          { duration: motionDuration.normal },
+          { onFinish: clear, onCancel: clear },
+        ).then((result) => {
+          if (sequence.current === token) handle.current = result;
+        });
+      }
+      return;
+    }
+
+    const token = ++sequence.current;
+    handle.current?.cancel();
+    handle.current = animateTo(
+      element,
+      { height: 0, opacity: 0 },
+      { duration: motionDuration.fast, easing: motionEasing.exit },
+      {
+        onFinish: () => {
+          if (sequence.current === token) setMounted(false);
+        },
+        onCancel: () => {
+          if (sequence.current === token) setMounted(false);
+        },
+      },
+    );
+  }, [open, mounted]);
+
+  useEffect(
+    () => () => {
+      handle.current?.cancel();
+    },
+    [],
+  );
+
+  if (!mounted) return null;
+
+  return (
+    <div ref={ref} className="overflow-hidden">
+      {children}
+    </div>
   );
 }
 
@@ -317,6 +405,18 @@ export function Toolbar() {
 /* Command palette                                                     */
 /* ------------------------------------------------------------------ */
 
+const paletteMotion: PresenceMotion = {
+  enter: {
+    from: { opacity: 0, translateY: -motionDistance.md, scale: motionScale.enter },
+    to: { opacity: 1, translateY: 0, scale: 1 },
+    transition: { duration: motionDuration.normal },
+  },
+  exit: {
+    to: { opacity: 0, translateY: -motionDistance.sm, scale: motionScale.exit },
+    transition: { duration: motionDuration.fast, easing: motionEasing.exit },
+  },
+};
+
 export function CommandPalette() {
   const open = useAppStore((state) => state.commandOpen);
   const setOpen = useAppStore((state) => state.setCommandOpen);
@@ -324,7 +424,10 @@ export function CommandPalette() {
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
-  const reduce = useReducedMotion();
+  const { mounted, panelRef, backdropRef } = useLayerMotion<HTMLDivElement, HTMLButtonElement>(
+    open,
+    { panel: paletteMotion },
+  );
 
   const results = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -349,7 +452,7 @@ export function CommandPalette() {
     setIndex(0);
   }, [query]);
 
-  if (!open) return null;
+  if (!mounted) return null;
 
   const choose = (id: RouteId) => {
     navigate(id);
@@ -359,15 +462,14 @@ export function CommandPalette() {
   return (
     <div className="fixed inset-0 z-[75] flex items-start justify-center pt-[12vh]">
       <button
+        ref={backdropRef}
         type="button"
         aria-label="关闭搜索"
-        className="absolute inset-0 bg-[var(--overlay)]"
+        className="absolute inset-0 bg-[var(--overlay)] opacity-0"
         onClick={() => setOpen(false)}
       />
-      <motion.div
-        initial={reduce ? false : { opacity: 0, y: -6, scale: 0.99 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        transition={{ duration: 0.16, ease: [0.2, 0.8, 0.2, 1] }}
+      <div
+        ref={panelRef}
         className="relative z-10 w-[520px] overflow-hidden rounded-[11px] border border-line bg-panel shadow-pop"
         onKeyDown={(event) => {
           if (event.key === "Escape") setOpen(false);
@@ -432,7 +534,7 @@ export function CommandPalette() {
           <span>↑↓ 选择 · ↵ 打开</span>
           <span>{results.length} 个结果</span>
         </div>
-      </motion.div>
+      </div>
     </div>
   );
 }

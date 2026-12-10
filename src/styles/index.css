@@ -60,6 +60,16 @@
   --chart-grid: #f0f0ef;
   --chart-axis: #a1a1aa;
   --overlay: rgb(24 24 27 / 0.32);
+
+  /* Motion Tokens（与 src/motion/tokens.ts 保持一致，由 tokens.test.ts 校验） */
+  --motion-instant: 80ms;
+  --motion-fast: 120ms;
+  --motion-normal: 200ms;
+  --motion-smooth: 280ms;
+  --motion-slow: 400ms;
+  --motion-success: 700ms;
+  --motion-ease-standard: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --motion-ease-exit: cubic-bezier(0.4, 0, 1, 1);
 }
 
 [data-theme="dark"] {
@@ -195,7 +205,8 @@ button {
   white-space: nowrap;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.12s ease, transform 0.12s ease;
+  transition: opacity var(--motion-fast) var(--motion-ease-standard),
+    transform var(--motion-fast) var(--motion-ease-standard);
   z-index: 60;
   font-weight: 450;
 }
@@ -214,7 +225,9 @@ button {
 }
 
 .heat-cell {
-  transition: transform 0.12s ease, filter 0.12s ease;
+  transition: transform var(--motion-fast) var(--motion-ease-standard),
+    filter var(--motion-fast) var(--motion-ease-standard),
+    background-color var(--motion-smooth) var(--motion-ease-standard);
 }
 .heat-cell:hover {
   transform: scale(1.35);
@@ -223,35 +236,24 @@ button {
 }
 
 .hover-row {
-  transition: background-color 0.12s ease;
+  transition: background-color var(--motion-fast) var(--motion-ease-standard);
 }
 .hover-row:hover {
   background: var(--c-panel-alt);
 }
 
-/* CustomSelect / Dropdown menu surface (CSS Transition, FluidMotion 可替换) */
+/* CustomSelect 菜单表面：进出场由 FluidMotion 写入内联样式，
+   此处不定义 opacity / transform 过渡，避免同一属性被重复驱动 */
 .fm-menu {
   border: 1px solid var(--c-line);
   border-radius: 8px;
   background: var(--c-panel);
   box-shadow: 0 10px 28px -10px rgb(24 24 27 / 0.16), 0 2px 6px rgb(24 24 27 / 0.06);
   opacity: 0;
-  transform: translateY(-4px) scale(0.985);
   transform-origin: var(--fm-origin, top left);
-  transition: opacity 140ms cubic-bezier(0.2, 0.8, 0.2, 1),
-    transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.fm-menu[data-state="closed"] {
   pointer-events: none;
-}
-.fm-menu[data-state="open"] {
-  opacity: 1;
-  transform: translateY(0) scale(1);
-  pointer-events: auto;
-}
-.fm-menu[data-placement="top"] {
-  transform: translateY(4px) scale(0.985);
-}
-.fm-menu[data-placement="top"][data-state="open"] {
-  transform: translateY(0) scale(1);
 }
 [data-theme="dark"] .fm-menu {
   box-shadow: 0 14px 34px -12px rgb(0 0 0 / 0.62), 0 2px 8px rgb(0 0 0 / 0.4);
@@ -266,6 +268,40 @@ button {
 
 input[type="range"] {
   accent-color: var(--c-brand);
+}
+
+/* 清理结果：SVG 描边绘制（FluidMotion 不支持 stroke 属性，这里用 CSS 动画） */
+.cleanup-ring {
+  stroke-dasharray: 289;
+  stroke-dashoffset: 289;
+  animation: fm-ring-draw 640ms var(--motion-ease-standard) forwards;
+}
+
+.cleanup-check {
+  stroke-dasharray: 54;
+  stroke-dashoffset: 54;
+  animation: fm-check-draw 280ms var(--motion-ease-standard) 360ms forwards;
+}
+
+@keyframes fm-ring-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes fm-check-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+[data-motion="off"] *,
+[data-motion="off"] *::before,
+[data-motion="off"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
 }
 
 [data-reduced-motion="true"] *,

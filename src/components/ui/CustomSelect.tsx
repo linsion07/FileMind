@@ -13,8 +13,13 @@ import {
 import { createPortal } from "react-dom";
 import { Check, ChevronDown, Search } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useAppStore } from "@/store/app";
-import { useMotionAdapter, usePresence, type FluidMotionAdapter } from "./motion";
+import {
+  motionDistance,
+  motionDuration,
+  motionScale,
+  usePresenceMotion,
+  type PresenceMotion,
+} from "@/motion";
 
 /* ------------------------------------------------------------------ */
 /* Types                                                               */
@@ -53,8 +58,6 @@ export interface CustomSelectProps<T extends string = string> {
   minMenuWidth?: number;
   maxMenuHeight?: number;
   emptyText?: string;
-  /** 覆盖全局 FluidMotion 适配器 */
-  motion?: FluidMotionAdapter;
 }
 
 interface MenuPosition {
@@ -111,16 +114,11 @@ export function CustomSelect<T extends string = string>({
   minMenuWidth = 160,
   maxMenuHeight = 264,
   emptyText = "无匹配结果",
-  motion,
 }: CustomSelectProps<T>) {
   const rawId = useId();
   const uid = rawId.replace(/[^a-zA-Z0-9_-]/g, "");
   const listboxId = `${uid}-listbox`;
   const optionId = (index: number) => `${uid}-option-${index}`;
-
-  const reducedMotion = useAppStore((state) => state.reducedMotion);
-  const adapter = useMotionAdapter(motion);
-  const duration = reducedMotion ? 0 : adapter.duration;
 
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -128,12 +126,38 @@ export function CustomSelect<T extends string = string>({
   const focusPending = useRef(false);
 
   const [open, setOpen] = useState(false);
-  const [entered, setEntered] = useState(false);
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const [position, setPosition] = useState<MenuPosition | null>(null);
 
-  const mounted = usePresence(open, duration);
+  const placement = position?.placement ?? "bottom";
+  const offset = placement === "top" ? motionDistance.sm : -motionDistance.sm;
+  const menuMotion: PresenceMotion = {
+    enter: {
+      from: { opacity: 0, translateY: offset, scale: motionScale.enter },
+      to: { opacity: 1, translateY: 0, scale: 1 },
+      transition: { duration: motionDuration.normal },
+    },
+    exit: {
+      to: { opacity: 0, translateY: offset / 2, scale: motionScale.exit },
+      transition: { duration: motionDuration.fast },
+    },
+  };
+
+  const { mounted, ref: presenceRef } = usePresenceMotion<HTMLDivElement>(
+    open,
+    menuMotion,
+    position !== null,
+  );
+
+  const setMenuRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      menuRef.current = node;
+      presenceRef.current = node;
+    },
+    [presenceRef],
+  );
+
   const selected = options.find((option) => option.value === value) ?? null;
 
   const filtered = useMemo(() => {
@@ -205,21 +229,6 @@ export function CustomSelect<T extends string = string>({
   /* ---------- 进出场 ---------- */
 
   useEffect(() => {
-    if (!open || !mounted) {
-      setEntered(false);
-      return;
-    }
-    let second = 0;
-    const first = window.requestAnimationFrame(() => {
-      second = window.requestAnimationFrame(() => setEntered(true));
-    });
-    return () => {
-      window.cancelAnimationFrame(first);
-      window.cancelAnimationFrame(second);
-    };
-  }, [open, mounted]);
-
-  useEffect(() => {
     if (!open || !mounted || !searchable || !position) return;
     if (!focusPending.current) return;
     focusPending.current = false;
@@ -246,7 +255,6 @@ export function CustomSelect<T extends string = string>({
     setQuery("");
     const index = options.findIndex((option) => option.value === value);
     setActiveIndex(index >= 0 ? index : 0);
-    setEntered(false);
     focusPending.current = searchable;
     setOpen(true);
   }, [disabled, options, searchable, value]);
@@ -353,12 +361,6 @@ export function CustomSelect<T extends string = string>({
   const activeOption = filtered[activeIndex];
   const activeId = open && activeOption ? optionId(activeIndex) : undefined;
 
-  const motionOutput = adapter.resolve({
-    phase: open && entered ? "open" : "closed",
-    placement: position?.placement ?? "bottom",
-    reducedMotion,
-  });
-
   const positionStyle: CSSProperties = position
     ? {
         left: position.left,
@@ -420,16 +422,16 @@ export function CustomSelect<T extends string = string>({
       {mounted
         ? createPortal(
             <div
-              ref={menuRef}
-              {...motionOutput.data}
+              ref={setMenuRef}
+              data-motion="fluid-motion"
+              data-state={open ? "open" : "closed"}
+              data-placement={placement}
               className={cn(
-                "fixed z-[75] flex flex-col overflow-hidden",
-                motionOutput.className,
+                "fm-menu fixed z-[75] flex flex-col overflow-hidden",
                 menuClassName,
               )}
               style={{
                 ...positionStyle,
-                ...motionOutput.style,
                 ["--fm-origin" as string]: `${origin} ${originX}`,
               }}
               onKeyDown={handleKeyDown}

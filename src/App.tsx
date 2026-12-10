@@ -1,9 +1,15 @@
-import { useEffect, useRef } from "react";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { useAppStore } from "@/store/app";
 import { useResolvedTheme } from "@/hooks/useResolvedTheme";
 import { CommandPalette, Sidebar, TitleBar, Toolbar } from "@/components/layout";
 import { ToastViewport } from "@/components/ui";
+import {
+  animateFromTo,
+  animateTo,
+  motionDistance,
+  motionDuration,
+  type MotionHandle,
+} from "@/motion";
 import Overview from "@/pages/Overview";
 import Files from "@/pages/Files";
 import AIAssistant from "@/pages/AIAssistant";
@@ -56,9 +62,13 @@ export default function App() {
   const route = useAppStore((state) => state.route);
   const resolvedTheme = useResolvedTheme();
   const reducedMotion = useAppStore((state) => state.reducedMotion);
+  const motionEnabled = useAppStore((state) => state.motionEnabled);
   const setCommandOpen = useAppStore((state) => state.setCommandOpen);
-  const reduce = useReducedMotion();
   const scrollRef = useRef<HTMLDivElement>(null);
+  const pageRef = useRef<HTMLDivElement>(null);
+  const handle = useRef<MotionHandle | null>(null);
+  const sequence = useRef(0);
+  const previousRoute = useRef(route);
 
   useEffect(() => {
     document.documentElement.dataset.theme = resolvedTheme;
@@ -68,6 +78,10 @@ export default function App() {
   useEffect(() => {
     document.documentElement.dataset.reducedMotion = String(reducedMotion);
   }, [reducedMotion]);
+
+  useEffect(() => {
+    document.documentElement.dataset.motion = motionEnabled ? "on" : "off";
+  }, [motionEnabled]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -84,6 +98,48 @@ export default function App() {
     scrollRef.current?.scrollTo({ top: 0 });
   }, [route]);
 
+  // 页面过渡：轻微位移 + 透明度 + 弹簧；连续切换时从当前值继续，不阻塞操作
+  useLayoutEffect(() => {
+    const element = pageRef.current;
+    const changed = previousRoute.current !== route;
+    previousRoute.current = route;
+    if (!element || !changed) return;
+
+    const token = ++sequence.current;
+    const previous = handle.current;
+    previous?.cancel();
+    const clear = () => {
+      if (sequence.current === token) handle.current = null;
+    };
+
+    if (previous) {
+      handle.current = animateTo(
+        element,
+        { opacity: 1, translateY: 0 },
+        { duration: motionDuration.normal },
+        { onFinish: clear, onCancel: clear },
+      );
+      return;
+    }
+
+    void animateFromTo(
+      element,
+      { opacity: 0, translateY: motionDistance.md },
+      { opacity: 1, translateY: 0 },
+      { type: "spring", preset: "page" },
+      { onFinish: clear, onCancel: clear },
+    ).then((result) => {
+      if (sequence.current === token) handle.current = result;
+    });
+  }, [route]);
+
+  useEffect(
+    () => () => {
+      handle.current?.cancel();
+    },
+    [],
+  );
+
   return (
     <div className="flex h-full min-h-0 flex-col bg-app">
       <TitleBar />
@@ -93,17 +149,9 @@ export default function App() {
           <Toolbar />
           <main ref={scrollRef} className="scroll-thin min-h-0 flex-1 overflow-y-auto">
             <div className="mx-auto w-full max-w-[1480px] px-5 py-5 xl:px-6">
-              <AnimatePresence mode="wait" initial={false}>
-                <motion.div
-                  key={route}
-                  initial={reduce ? false : { opacity: 0, y: 5 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={reduce ? undefined : { opacity: 0, y: -3 }}
-                  transition={{ duration: 0.2, ease: [0.2, 0.8, 0.2, 1] }}
-                >
-                  <Page route={route} />
-                </motion.div>
-              </AnimatePresence>
+              <div ref={pageRef}>
+                <Page route={route} />
+              </div>
             </div>
           </main>
         </div>
