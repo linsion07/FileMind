@@ -3,6 +3,15 @@
 > 最后更新：2026-12-10 · v0.1.0
 > 每次完成功能/修复后更新本文件，并与代码一起提交。
 
+## 仓库
+
+| 项目 | 值 |
+| --- | --- |
+| 远程仓库 | https://github.com/linsion07/FileMind （Private） |
+| 默认分支 | main |
+| 首次提交 | `86385bb` feat: 初始化 FileMind 桌面端前端与双主题工作台 |
+| CI | `.github/workflows/ci.yml`（typecheck / build / test / cargo check） |
+
 ## 阶段总览
 
 | 阶段 | 内容 | 状态 |
