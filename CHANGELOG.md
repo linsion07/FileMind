@@ -2,9 +2,21 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
-## [Unreleased]
+## [0.2.0] - 2026-12-10
 
 ### 新增
+
+- 真实只读磁盘能力（Tauri / Rust）：`list_volumes` 枚举本机卷容量与文件系统，`list_directory` 单层目录浏览，`start_scan` / `set_scan_paused` / `cancel_scan` 目录扫描（进度事件、暂停、取消、错误跳过与上限）。
+- 存储概览「磁盘容量」接入真实本机卷合计已用/总量/可用/使用率；本地磁盘页展示真实容量、文件系统与可用空间。
+- 文件管理桌面端切换为真实只读目录浏览：卷列表、面包屑、上级目录、搜索、排序、列表/网格、详情面板；浏览器端保留演示数据并标注。
+- 空间分析页新增真实扫描面板：选择目录、实时进度、暂停/继续/取消、错误计数与扫描摘要。
+- 版本升级至 0.2.0，NSIS 打包产出 Windows 安装程序（EXE）。
+
+### 安全
+
+- 所有磁盘命令只读；目录浏览只读一层元数据，扫描使用 `symlink_metadata`，不跟随符号链接与目录联接点，不提供删除/移动/清理命令。
+
+### 新增（动效）
 
 - 接入自研 FluidMotion SDK（`@fluid-motion/core` 0.1.0），新增 `src/motion/`：Motion Tokens、统一动画适配层、React hooks、FLIP 布局过渡与 `AnimatedNumber`。
 - 全局页面过渡：10 个页面统一轻微位移 + 透明度 + 弹簧，支持快速切页打断且终态稳定。
@@ -28,7 +40,8 @@
 
 ### 计划中
 
-- Tauri 真实文件系统能力（只读索引）
+- 真实清理能力（删除前二次确认、回收站与权限校验）
+- 持久化文件索引数据库与增量扫描
 - 本地模型 API 对接与流式回答
 - Windows EXE 自动构建与版本发布流水线
 

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ArrowRight,
   Cable,
@@ -31,35 +31,87 @@ import {
 } from "@/data/mock";
 import { cn } from "@/lib/utils";
 import { AnimatedNumber } from "@/motion";
+import { isDesktop, listVolumes, type VolumeInfo } from "@/services/system";
 import { toast, useAppStore } from "@/store/app";
+
+const BYTES_PER_GB = 1024 ** 3;
 
 export default function Disk({ deviceId }: { deviceId: string }) {
   const navigate = useAppStore((state) => state.navigate);
   const device = devices.find((entry) => entry.id === deviceId) ?? devices[0];
   const [tab, setTab] = useState<"folders" | "files" | "changes">("folders");
   const [refreshing, setRefreshing] = useState(false);
+  const [volumes, setVolumes] = useState<VolumeInfo[]>([]);
 
-  const percent = (device.usedGB / device.totalGB) * 100;
-  const freeGB = device.totalGB - device.usedGB;
-  const isExternal = device.kind === "external";
-  const isNas = device.kind === "nas";
+  useEffect(() => {
+    if (!isDesktop) return;
+    let alive = true;
+    listVolumes()
+      .then((next) => {
+        if (alive) setVolumes(next);
+      })
+      .catch(() => {
+        if (alive) setVolumes([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const real = useMemo(
+    () =>
+      volumes.find(
+        (volume) =>
+          volume.mount.toUpperCase() === device.mount.toUpperCase() && volume.totalBytes > 0,
+      ) ?? null,
+    [volumes, device.mount],
+  );
+
+  const totalGB = real ? real.totalBytes / BYTES_PER_GB : device.totalGB;
+  const usedGB = real ? real.usedBytes / BYTES_PER_GB : device.usedGB;
+  const freeGB = real ? real.freeBytes / BYTES_PER_GB : device.totalGB - device.usedGB;
+  const percent = totalGB > 0 ? (usedGB / totalGB) * 100 : 0;
+  const isExternal = real ? real.kind === "external" : device.kind === "external";
+  const isNas = !real && device.kind === "nas";
 
   const segments = useMemo(
     () =>
       categories.slice(0, 6).map((category) => ({
         label: category.name,
-        value: Number((category.sizeGB * (device.usedGB / 1020.4)).toFixed(1)),
+        value: Number((category.sizeGB * (usedGB / 1020.4)).toFixed(1)),
         color: category.color,
       })),
-    [device.usedGB],
+    [usedGB],
   );
 
   const refresh = () => {
+    if (!isDesktop) {
+      setRefreshing(true);
+      window.setTimeout(() => {
+        setRefreshing(false);
+        toast("容量信息已刷新", `${device.name} 的演示快照已更新。`, "success");
+      }, 700);
+      return;
+    }
     setRefreshing(true);
-    window.setTimeout(() => {
-      setRefreshing(false);
-      toast("容量信息已刷新", `${device.name} 的演示快照已更新。`, "success");
-    }, 700);
+    listVolumes()
+      .then((next) => {
+        setVolumes(next);
+        const matched = next.find(
+          (volume) => volume.mount.toUpperCase() === device.mount.toUpperCase(),
+        );
+        toast(
+          "容量信息已刷新",
+          matched
+            ? `${matched.name} 已读取真实容量数据。`
+            : `${device.mount} 未检测到真实卷，当前展示演示数据。`,
+          matched ? "success" : "warning",
+        );
+      })
+      .catch((error: unknown) => {
+        toast("刷新失败", error instanceof Error ? error.message : String(error), "danger");
+      })
+      .finally(() => setRefreshing(false));
   };
 
   const folders = useMemo(() => deviceFolders[device.id] ?? [], [device.id]);
@@ -101,19 +153,19 @@ export default function Disk({ deviceId }: { deviceId: string }) {
               <div>
                 <div className="flex items-center gap-2">
                   <span className="text-[13px] font-semibold text-ink">{device.mount}</span>
-                  <Badge tone={device.health === "良好" ? "success" : device.health === "注意" ? "warning" : "danger"} dot>
-                    {device.health}
+                  <Badge tone={real ? "success" : "neutral"} dot>
+                    {real ? "真实数据" : "演示数据"}
                   </Badge>
                 </div>
                 <div className="mt-0.5 text-[11px] text-ink-3">
-                  {device.fileSystem} · {device.totalGB} GB
-                  {isExternal ? " · USB 3.2 Gen 2" : isNas ? " · 千兆局域网" : " · 本机"}
+                  {real ? real.fileSystem || "未知文件系统" : device.fileSystem} · {totalGB.toFixed(1)} GB
+                  {isExternal ? " · 可移动设备" : isNas ? " · 网络位置（演示）" : real ? " · 本机" : " · 演示设备"}
                 </div>
               </div>
             </div>
             <div className="flex items-center gap-1.5 text-[10.5px] text-ink-3">
               <CircleCheck className="size-3" />
-              上次检查：今天 14:32
+              {real ? "只读读取 · 未修改任何文件" : "演示数据 · 非真实容量"}
             </div>
           </div>
 
@@ -121,9 +173,9 @@ export default function Disk({ deviceId }: { deviceId: string }) {
             <div className="flex items-baseline justify-between">
               <div className="flex items-baseline gap-1.5">
                 <span className="num text-[32px] font-semibold leading-9 tracking-[-0.03em] text-ink">
-                  <AnimatedNumber value={device.usedGB} format={(next) => next.toFixed(1)} />
+                  <AnimatedNumber value={usedGB} format={(next) => next.toFixed(1)} />
                 </span>
-                <span className="text-xs text-ink-3">GB / {device.totalGB} GB</span>
+                <span className="text-xs text-ink-3">GB / {totalGB.toFixed(1)} GB</span>
               </div>
               <span className="text-[11px] text-ink-2">
                 可用 <AnimatedNumber value={freeGB} format={(next) => next.toFixed(1)} /> GB
@@ -131,7 +183,7 @@ export default function Disk({ deviceId }: { deviceId: string }) {
             </div>
             <Progress value={percent} height={8} className="mt-2.5" tone={percent > 85 ? "warning" : "brand"} />
             <div className="mt-4 mb-2 flex items-center justify-between">
-              <span className="text-[11px] font-medium text-ink-2">文件类型分布（估算）</span>
+              <span className="text-[11px] font-medium text-ink-2">文件类型分布（演示 · 尚未接入真实扫描）</span>
               <span className="text-[10.5px] text-ink-3">
                 已用 <AnimatedNumber value={percent} format={(next) => next.toFixed(1)} />%
               </span>
@@ -140,10 +192,10 @@ export default function Disk({ deviceId }: { deviceId: string }) {
           </div>
 
           <div className="mt-2 grid grid-cols-2 border-t border-line-soft sm:grid-cols-4">
-            <Cell label="健康状态" value={device.health} note={device.health === "注意" ? "存在 2 项提醒" : "未发现异常"} />
-            <Cell label="碎片化" value={isNas ? "—" : "3.2%"} note={isNas ? "文件系统自管理" : "建议保持低于 10%"} divider />
-            <Cell label="本月写入" value={isExternal ? "126.4 GB" : "248.6 GB"} note="较上月 +6.4%" divider />
-            <Cell label="温度 / 状态" value={isNas ? "在线" : isExternal ? "41°C" : "正常"} note={isNas ? "3 个共享目录" : "运行稳定"} divider />
+            <Cell label="健康状态" value="尚未接入" note="需接入 SMART 只读接口" />
+            <Cell label="碎片化" value="—" note="尚未接入" divider />
+            <Cell label="本月写入" value="—" note="尚未接入" divider />
+            <Cell label="温度 / 状态" value="—" note="尚未接入" divider />
           </div>
         </Panel>
 
@@ -157,13 +209,13 @@ export default function Disk({ deviceId }: { deviceId: string }) {
             <QuickAction
               icon={isNas ? <Cable /> : <ShieldCheck />}
               title={isNas ? "检查连接与协议" : "设备健康检查"}
-              description={isNas ? "SMB 3.1.1 · 2.5 Gbps" : "SMART 状态、坏道与温度"}
-              onClick={() => toast("模拟健康检查完成", `${device.name} 未发现异常（演示）。`, "success")}
+              description="尚未接入真实 SMART 读取"
+              onClick={() => toast("尚未接入", "设备健康检查需后续接入 SMART 只读接口。", "warning")}
             />
             <QuickAction
               icon={<Eraser />}
               title="清理该设备缓存"
-              description="预计可释放 6.7 GB"
+              description="前往缓存清理页（演示数据）"
               onClick={() => navigate("cache")}
             />
             <QuickAction
@@ -194,7 +246,7 @@ export default function Disk({ deviceId }: { deviceId: string }) {
             ]}
             size="sm"
           />
-          <span className="text-[10.5px] text-ink-3">数据来自本机演示索引</span>
+          <span className="text-[10.5px] text-ink-3">以下目录 / 大文件 / 变化为演示数据 · 尚未接入真实索引</span>
         </div>
 
         {tab === "folders" ? (
@@ -221,9 +273,9 @@ export default function Disk({ deviceId }: { deviceId: string }) {
                     <td className="num px-3 py-1.5 text-right text-[11px] text-ink-3">{folder.delta}</td>
                     <td className="px-4 py-1.5">
                       <div className="flex items-center gap-2">
-                        <Progress value={(folder.sizeGB / device.totalGB) * 100} height={4} tone="neutral" />
+                        <Progress value={totalGB > 0 ? (folder.sizeGB / totalGB) * 100 : 0} height={4} tone="neutral" />
                         <span className="num w-9 text-right text-[10px] text-ink-3">
-                          {((folder.sizeGB / device.totalGB) * 100).toFixed(1)}%
+                          {totalGB > 0 ? ((folder.sizeGB / totalGB) * 100).toFixed(1) : "0.0"}%
                         </span>
                       </div>
                     </td>

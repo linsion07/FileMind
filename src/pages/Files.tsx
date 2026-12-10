@@ -30,6 +30,7 @@ import {
   useContextMenu,
 } from "@/components/ui";
 import { FileGlyph, fileKindMeta } from "@/components/fileIcons";
+import { RealFilesBrowser } from "@/components/RealFilesBrowser";
 import {
   fileTree,
   files,
@@ -40,6 +41,7 @@ import {
 import { formatBytes } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { motionDuration, useLayoutTransition } from "@/motion";
+import { isDesktop } from "@/services/system";
 import { toast, useAppStore } from "@/store/app";
 
 const folderScopes: Record<string, string[]> = {
@@ -59,6 +61,10 @@ const folderScopes: Record<string, string[]> = {
 type SortKey = "default" | "name" | "size";
 
 export default function Files() {
+  return isDesktop ? <RealFilesBrowser /> : <DemoFiles />;
+}
+
+function DemoFiles() {
   const navigate = useAppStore((state) => state.navigate);
   const [folder, setFolder] = useState("all");
   const [expanded, setExpanded] = useState<Record<string, boolean>>({ projects: true, design: true });

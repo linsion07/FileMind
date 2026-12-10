@@ -1,10 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ArrowDownRight,
   ArrowRight,
   ArrowUpRight,
   CheckCircle2,
-  LoaderCircle,
   RefreshCw,
   ScanLine,
   Search,
@@ -37,6 +36,7 @@ import {
 } from "@/data/mock";
 import { formatBytes } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { isDesktop, listVolumes, type VolumeInfo } from "@/services/system";
 import { toast, useAppStore } from "@/store/app";
 
 const changeTones: Record<ChangeType, "success" | "brand" | "neutral" | "danger" | "warning"> = {
@@ -58,43 +58,91 @@ export default function Overview() {
   const askAssistant = useAppStore((state) => state.askAssistant);
   const [range, setRange] = useState<"7d" | "30d" | "90d">("30d");
   const [refreshing, setRefreshing] = useState(false);
-  const [scanProgress, setScanProgress] = useState<number | null>(null);
   const [query, setQuery] = useState("");
   const [lastScan, setLastScan] = useState("今天 14:32");
-  const timerRef = useRef<number | null>(null);
+  const [volumes, setVolumes] = useState<VolumeInfo[]>([]);
 
   useEffect(() => {
+    if (!isDesktop) return;
+    let alive = true;
+    listVolumes()
+      .then((next) => {
+        if (alive) setVolumes(next);
+      })
+      .catch(() => {
+        if (alive) setVolumes([]);
+      });
     return () => {
-      if (timerRef.current) window.clearInterval(timerRef.current);
+      alive = false;
     };
   }, []);
 
+  const realCapacity = useMemo(() => {
+    const local = volumes.filter(
+      (volume) => volume.ready && volume.totalBytes > 0 && volume.kind === "local",
+    );
+    if (local.length === 0) return null;
+    const totalBytes = local.reduce((sum, volume) => sum + volume.totalBytes, 0);
+    const usedBytes = local.reduce((sum, volume) => sum + volume.usedBytes, 0);
+    return {
+      labels: local.map((volume) => volume.id).join(" + "),
+      totalGB: totalBytes / 1024 ** 3,
+      usedGB: usedBytes / 1024 ** 3,
+      freeGB: (totalBytes - usedBytes) / 1024 ** 3,
+      percent: totalBytes > 0 ? (usedBytes / totalBytes) * 100 : 0,
+    };
+  }, [volumes]);
+
+  const metrics = useMemo(() => {
+    if (!realCapacity) return overviewMetrics;
+    return overviewMetrics.map((metric, index) =>
+      index === 0
+        ? {
+            ...metric,
+            value: realCapacity.usedGB.toFixed(1),
+            note: `共 ${realCapacity.totalGB.toFixed(1)} GB · 已使用 ${realCapacity.percent.toFixed(0)}% · 真实数据`,
+            delta: "真实读取",
+            deltaTone: "positive" as const,
+          }
+        : metric,
+    );
+  }, [realCapacity]);
+
+  const capTotal = realCapacity ? realCapacity.totalGB : localTotalGB;
+  const capUsed = realCapacity ? realCapacity.usedGB : localUsedGB;
+  const capFree = realCapacity ? realCapacity.freeGB : localTotalGB - localUsedGB;
+  const capPercent = realCapacity ? realCapacity.percent : localUsedPercent;
+
   const refresh = () => {
     if (refreshing) return;
+    if (!isDesktop) {
+      setRefreshing(true);
+      window.setTimeout(() => {
+        setRefreshing(false);
+        setLastScan("刚刚");
+        toast("数据已刷新", "已重新读取本机索引的演示快照。", "success");
+      }, 750);
+      return;
+    }
     setRefreshing(true);
-    window.setTimeout(() => {
-      setRefreshing(false);
-      setLastScan("刚刚");
-      toast("数据已刷新", "已重新读取本机索引的演示快照。", "success");
-    }, 750);
+    listVolumes()
+      .then((next) => {
+        setVolumes(next);
+        setLastScan("刚刚");
+        toast("容量已刷新", "已读取真实磁盘容量数据。", "success");
+      })
+      .catch((error: unknown) => {
+        toast("刷新失败", error instanceof Error ? error.message : String(error), "danger");
+      })
+      .finally(() => setRefreshing(false));
   };
 
   const scan = () => {
-    if (scanProgress !== null) return;
-    setScanProgress(0);
-    let progress = 0;
-    timerRef.current = window.setInterval(() => {
-      progress += 6 + Math.random() * 10;
-      if (progress >= 100) {
-        if (timerRef.current) window.clearInterval(timerRef.current);
-        timerRef.current = null;
-        setScanProgress(null);
-        setLastScan("刚刚");
-        toast("扫描完成", "已分析 1,536 GB 容量，发现 24.6 GB 可清理空间。", "success");
-      } else {
-        setScanProgress(Math.round(progress));
-      }
-    }, 170);
+    navigate("space");
+    toast(
+      "真实扫描在空间分析页",
+      "选择目录后由 Rust 后端只读扫描，支持暂停与取消。",
+    );
   };
 
   const search = () => {
@@ -128,13 +176,8 @@ export default function Overview() {
               />
             </div>
             <IconButton label="刷新数据" icon={<RefreshCw className={refreshing ? "animate-spin" : undefined} />} onClick={refresh} />
-            <Button
-              variant="outline"
-              icon={scanProgress === null ? <ScanLine /> : <LoaderCircle className="animate-spin" />}
-              onClick={scan}
-              disabled={scanProgress !== null}
-            >
-              {scanProgress === null ? "扫描磁盘" : `扫描中 ${scanProgress}%`}
+            <Button variant="outline" icon={<ScanLine />} onClick={scan}>
+              扫描磁盘
             </Button>
             <Segmented
               value={range}
@@ -150,19 +193,19 @@ export default function Overview() {
       />
 
       <div className="flex items-center justify-between text-[10.5px] text-ink-3">
-        <span>上次扫描：{lastScan} · 索引 208,426 个文件</span>
-        <span className="hidden sm:block">所有数据均为本地演示快照，不会读取或修改真实文件。</span>
+        <span>
+          上次扫描：{lastScan} · 索引 208,426 个文件
+          <span className="ml-1 text-ink-3/80">（演示）</span>
+        </span>
+        <span className="hidden sm:block">
+          容量指标来自真实磁盘；热力图、最近变化与 AI 建议仍为演示数据。
+        </span>
       </div>
 
       {/* Metric strip */}
-      <Panel className="relative overflow-hidden" >
-        {scanProgress !== null ? (
-          <div className="absolute inset-x-0 top-0 z-10">
-            <Progress value={scanProgress} height={2} className="rounded-none" />
-          </div>
-        ) : null}
+      <Panel className="relative overflow-hidden">
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4">
-          {overviewMetrics.map((metric, index) => (
+          {metrics.map((metric, index) => (
             <MetricCell key={metric.id} metric={metric} first={index === 0} />
           ))}
         </div>
@@ -190,22 +233,36 @@ export default function Overview() {
         <Panel className="flex flex-col xl:col-span-4">
           <PanelHeader
             title="磁盘容量"
-            subtitle="本机磁盘 C: 与 D: 的合计占用"
-            actions={<Badge tone={localUsedPercent > 80 ? "warning" : "neutral"}>{localUsedPercent.toFixed(1)}%</Badge>}
+            subtitle={
+              realCapacity
+                ? `本机磁盘 ${realCapacity.labels} 真实合计`
+                : "本机磁盘 C: 与 D: 的合计占用（演示数据）"
+            }
+            actions={
+              <div className="flex items-center gap-1.5">
+                <Badge tone={realCapacity ? "success" : "neutral"} dot>
+                  {realCapacity ? "真实数据" : "演示数据"}
+                </Badge>
+                <Badge tone={capPercent > 80 ? "warning" : "neutral"}>{capPercent.toFixed(1)}%</Badge>
+              </div>
+            }
           />
           <div className="px-4">
             <div className="flex items-baseline justify-between">
               <div className="flex items-baseline gap-1.5">
                 <span className="num text-[26px] font-semibold leading-8 tracking-[-0.02em] text-ink">
-                  {localUsedGB.toFixed(1)}
+                  {capUsed.toFixed(1)}
                 </span>
-                <span className="text-xs text-ink-3">GB / {localTotalGB} GB</span>
+                <span className="text-xs text-ink-3">GB / {capTotal.toFixed(1)} GB</span>
               </div>
-              <span className="text-[10.5px] text-ink-3">可用 {(localTotalGB - localUsedGB).toFixed(1)} GB</span>
+              <span className="text-[10.5px] text-ink-3">可用 {capFree.toFixed(1)} GB</span>
             </div>
-            <Progress value={localUsedPercent} height={7} className="mt-2.5" />
+            <Progress value={capPercent} height={7} className="mt-2.5" />
             <div className="mt-4 mb-2 flex items-center justify-between">
-              <span className="text-[11px] font-medium text-ink-2">文件类型分布</span>
+              <span className="text-[11px] font-medium text-ink-2">
+                文件类型分布
+                <span className="ml-1 text-[10px] font-normal text-ink-3">演示 · 尚未接入真实索引</span>
+              </span>
               <button
                 type="button"
                 onClick={() => navigate("space")}

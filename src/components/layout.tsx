@@ -91,7 +91,7 @@ export function TitleBar() {
       <div className="no-drag flex items-center gap-2">
         <span className="hidden items-center gap-1.5 rounded-full border border-line px-2 py-[3px] text-[10px] text-ink-3 lg:inline-flex">
           <span className="size-1.5 rounded-full bg-success" />
-          演示模式
+          只读模式
         </span>
         <div className="flex h-10 items-center">
           <button
@@ -203,7 +203,7 @@ export function Sidebar() {
           {collapsed ? (
             <span className="num">v{APP_VERSION.slice(0, 3)}</span>
           ) : (
-            <span className="num">v{APP_VERSION} · 本地演示版</span>
+            <span className="num">v{APP_VERSION} · 本地只读版</span>
           )}
         </div>
       </div>

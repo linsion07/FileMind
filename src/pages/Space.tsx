@@ -2,6 +2,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import type { EChartsOption } from "echarts";
 import { Archive, ArrowRight, FolderOpen, HardDrive, Server, TrendingUp, Usb } from "lucide-react";
 import { PageHeader } from "@/components/layout";
+import { RealStoragePanel } from "@/components/RealStoragePanel";
 import { Badge, Button, CustomSelect, Panel, PanelHeader, Segmented } from "@/components/ui";
 import { EChart, chartTooltip } from "@/components/charts";
 import { FileGlyph } from "@/components/fileIcons";
@@ -343,6 +344,8 @@ export default function Space() {
           </div>
         </Panel>
       </div>
+
+      <RealStoragePanel />
     </div>
   );
 }

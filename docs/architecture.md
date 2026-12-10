@@ -22,7 +22,7 @@
 | 状态 | `src/store/app.ts` | 路由、侧栏、主题、界面动画、减少动效、命令面板、Toast |
 | 动效 | `src/motion` | Motion Tokens、动画适配层、React hooks、FLIP 布局过渡、数字动画 |
 | 数据层 | `src/data/mock.ts` | 全部演示数据与类型；唯一数据源 |
-| 服务层 | `src/services` | Tauri 能力封装（窗口控制）、缓存扫描/清理契约；浏览器下降级 |
+| 服务层 | `src/services` | `system.ts`：真实只读磁盘契约（卷、目录、扫描）；`window.ts`：窗口控制；`cleanup.ts`：缓存清理契约（演示）；浏览器下降级 |
 | 基础设施 | `src/lib`、`src/hooks` | 格式化、className 合并、主题解析、图表配色 |
 | 设计系统 | `src/styles/index.css` | CSS 变量令牌、`.panel`、`.fm-menu`、滚动条、动效规则 |
 
@@ -36,13 +36,20 @@
 ## 4. 数据流
 
 ```
+真实路径（桌面端）：
+services/system.ts ──invoke──► Rust 命令（list_volumes / list_directory / start_scan）
+        ▲                              │
+        └── scan://progress / scan://done 事件
+
+演示路径（浏览器端 / 未接入模块）：
 mock.ts ──► pages ──► components/ui
                 │
                 └──► useAppStore（跨页状态：导航、主题、侧栏、Toast）
 ```
 
-- 所有数字、文件、设备、会话均为静态快照，带「演示数据」标识。
+- 真实数据与演示数据在界面分别标注：容量、目录浏览、扫描结果来自真实磁盘；热力图、变化、分类、清理、AI 建议仍是静态快照。
 - 用户操作（删除、清理、归档、提问）只更新本地状态并弹出 Toast，不触达真实系统。
+- `isDesktop`（检测 `__TAURI_INTERNALS__`）决定走真实服务还是演示数据；同一页面不得混用两者而不标注。
 - 切换主题写入 `filemind.app`（Zustand persist），`index.html` 内联脚本读取 `filemind.theme` 以避免首屏闪烁。
 
 ## 5. 动效
@@ -74,17 +81,23 @@ mock.ts ──► pages ──► components/ui
 
 ## 7. Tauri
 
-- `src-tauri/tauri.conf.json`：`decorations: false`、窗口尺寸与底色、`bundle.icon`。
-- `capabilities/default.json`：仅 `core:default` + 窗口最小化/最大化/关闭/拖拽权限。
-- 前端通过 `isTauri()`（检测 `__TAURI_INTERNALS__`）判断运行环境；浏览器预览时窗口操作降级为 Toast。
-- 当前未实现自定义命令，文件系统能力仍为模拟。
+- `src-tauri/tauri.conf.json`：`decorations: false`、窗口尺寸与底色、`bundle.icon`、NSIS 打包目标。
+- `capabilities/default.json`：`core:default` + 窗口最小化/最大化/关闭/拖拽权限 + `dialog:default`（目录选择）。
+- 前端通过 `isDesktop`（检测 `__TAURI_INTERNALS__`）判断运行环境；浏览器预览时窗口与磁盘操作降级。
+- 命令清单（全部只读）：
+  - `list_volumes`：Windows API 枚举卷（盘符、文件系统、容量、可移动/网络类型）。
+  - `list_directory(path)`：只读取一层目录元数据；`symlink_metadata` 不跟随链接，重解析点仅标记不进入。
+  - `start_scan(root)` / `set_scan_paused(taskId, paused)` / `cancel_scan(taskId)`：递归扫描，事件 `scan://progress`、`scan://done`，支持暂停、取消、错误上限与最大文件列表。
+- 体积统一按 1024³ 换算；`VolumeInfo.id` 形如 `C:`，`mount` 形如 `C:\`。
+- 不提供删除、移动、重命名、清理等写操作命令。
 
 ## 8. 构建与 CI
 
 - Vite 6，端口 1420 固定；`manualChunks` 拆分 echarts 与 react。
 - `npm run build` = `tsc --noEmit && vite build`。
 - GitHub Actions：`verify`（类型检查 → 构建 → 单测）、`rust`（前端构建后 `cargo check`）。
-- 版本发布流程暂未启用。
+- `npm run tauri build` 产出 `src-tauri/target/release/filemind.exe` 与 `bundle/nsis/FileMind_0.2.0_x64-setup.exe`。
+- 版本发布流水线暂未启用。
 
 ## 9. FluidMotion 能力边界与反馈
 
@@ -104,3 +117,4 @@ mock.ts ──► pages ──► components/ui
 - `src/services/cleanup.ts` 定义 `ScanProgress`、`ScanResult`、`CleanupReport` 等类型，并提供演示实现：扫描逐条枚举 `cacheItems`，清理逐项返回 `ok/error`。
 - 页面只依赖该契约，不直接读取 mock 数组；正式版由 Rust 命令按同一契约返回真实结果。
 - 演示项可通过 `CacheItem.demoBlocked` 模拟文件占用失败，用于展示「部分成功」与失败详情。
+- 真实扫描已通过 `services/system.ts` 接入（见第 7 节）；清理写操作尚未接入，页面明确标注。

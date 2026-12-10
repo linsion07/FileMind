@@ -26,5 +26,9 @@ export default defineConfig({
     port: 1420,
     strictPort: true,
     host: "127.0.0.1",
+    // 避免 Vite 监视 Rust 编译产物导致的 EBUSY 崩溃
+    watch: {
+      ignored: ["**/src-tauri/**"],
+    },
   },
 });

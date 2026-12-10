@@ -7,7 +7,8 @@
 ## 1. 项目定位
 
 - 产品：**FileMind** — Windows 桌面端 AI 文件与存储管理应用。
-- 现阶段：**纯前端 + 模拟数据**。不执行真实文件读写/删除/清理，不发起真实大模型请求。
+- 现阶段（V0.2.0）：**真实只读磁盘能力 + 演示业务数据**。已接入 Tauri 后端的卷枚举、单层目录浏览与目录扫描，全部只读；不提供真实删除/移动/清理命令，不发起真实大模型请求。
+- 真实能力必须在真实 Tauri 窗口验证后才能宣称可用；未接入的模块必须在界面标注「尚未接入」，禁止用 mock 冒充真实。
 - 设计语言：Minimal SaaS Dashboard + macOS 桌面应用质感；暖灰背景、1px 细边框、克制用色、高信息密度。
 - 视觉基准：MailPulse / Vitaly / Fulcrum / Tessera 四张参考图提取的布局比例与信息密度（不照搬其内容与配色）。
 
@@ -21,6 +22,7 @@
 | 生产构建 | `npm run build` |
 | 单元测试 | `npm run test` |
 | 桌面窗口 | `npm run tauri dev`（需 Rust + MSVC + WebView2） |
+| 桌面打包 | `npm run tauri build` → `src-tauri/target/release/bundle/nsis/*.exe` |
 
 提交前必须至少通过 `npm run typecheck` 与 `npm run build`；涉及 `src/lib`、`src/components/ui` 的改动还需通过 `npm run test`。
 
@@ -32,7 +34,8 @@
 - 基础组件统一放在 `src/components/ui/`，通过 `@/components/ui` 引入；新增组件需从 `ui/index.ts` 导出。
 - **禁止使用原生 `<select>` / `<input type="date">` 等默认外观控件**，选择器一律使用 `CustomSelect`。
 - 演示数据只允许写在 `src/data/mock.ts`；页面不得内置业务假数据。新增数据结构时同步更新类型导出。
-- 所有演示数据界面必须保留「演示数据 / 演示模式」标识。
+- 真实磁盘能力统一走 `src/services/system.ts`（`listVolumes` / `listDirectory` / `startScan` / `setScanPaused` / `cancelScan`）与 `src-tauri` 命令；页面不得直接调用 Tauri `invoke`。
+- 所有演示数据界面必须保留「演示数据 / 演示模式」标识；真实与演示混排时分别标注。
 - 不使用大型第三方 UI 组件库；图表统一走 `src/components/charts.tsx` 的 `EChart`。
 - 动效时长：导航 120–180ms、页面过渡 180–250ms；必须遵守 `reducedMotion` 与 `prefers-reduced-motion`。
 
@@ -81,7 +84,8 @@ chore(ci): 增加类型检查与构建流水线
 
 ## 5. 安全边界
 
-- 演示模式不得调用真实文件系统删除、磁盘清理、云上传或大模型 API。
+- 默认演示模式不得调用真实文件系统删除、磁盘清理、云上传或大模型 API。
+- 真实磁盘命令必须保持只读：卷枚举、单层目录读取、扫描元数据；扫描与浏览不得跟随符号链接/目录联接点。
 - Tauri 权限保持最小化（见 `src-tauri/capabilities/default.json`），新增权限需说明必要性。
 - 若引入环境变量，使用 `.env.local`（已被 `.gitignore` 忽略），并提供 `.env.example` 占位说明。
 
@@ -95,6 +99,7 @@ chore(ci): 增加类型检查与构建流水线
 
 ## 7. 当前已知限制
 
-- 本机可能没有 Rust 工具链，`npm run tauri dev` 无法在无 Rust 环境运行；前端验证使用 Chromium（与 WebView2 同源）。
+- 本机已具备 Rust 1.100.1 + VS 2022 Build Tools + WebView2，`npm run tauri dev` 可运行并完成真实窗口验证；CI 仍只执行 `cargo check`。
+- 真实能力清单：卷枚举、单层目录浏览、目录扫描（进度/暂停/取消/错误跳过）。清理、SMART、索引数据库、AI 请求尚未接入。
 - ECharts 全量包已改为按需注册，若新增图表类型需同步在 `charts.tsx` 中 `echarts.use([...])`。
 - 图标与文案均为演示内容，不代表真实设备。
