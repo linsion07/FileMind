@@ -22,7 +22,9 @@
 | 状态 | `src/store/app.ts` | 路由、侧栏、主题、界面动画、减少动效、命令面板、Toast |
 | 动效 | `src/motion` | Motion Tokens、动画适配层、React hooks、FLIP 布局过渡、数字动画 |
 | 数据层 | `src/data/mock.ts` | 全部演示数据与类型；唯一数据源 |
-| 服务层 | `src/services` | `system.ts`：真实只读磁盘契约（卷、目录、扫描）；`window.ts`：窗口控制；`cleanup.ts`：缓存清理契约（演示）；浏览器下降级 |
+| 数据层 | `src/data/providers.ts` | 服务商预设、协议标签、区域与模型目录元数据（来源 / 更新日期） |
+| 服务层 | `src/services` | `system.ts`：真实只读磁盘契约（卷、目录、扫描）；`ai.ts`：模型列表、连接测试、对话与凭据；`window.ts`：窗口控制；`cleanup.ts`：缓存清理契约（演示）；浏览器下降级 |
+| 状态 | `src/store/ai.ts` | 服务商、模型目录、请求参数、快速/深度分工（persist `filemind.ai`） |
 | 基础设施 | `src/lib`、`src/hooks` | 格式化、className 合并、主题解析、图表配色 |
 | 设计系统 | `src/styles/index.css` | CSS 变量令牌、`.panel`、`.fm-menu`、滚动条、动效规则 |
 
@@ -84,22 +86,74 @@ mock.ts ──► pages ──► components/ui
 - `src-tauri/tauri.conf.json`：`decorations: false`、窗口尺寸与底色、`bundle.icon`、NSIS 打包目标。
 - `capabilities/default.json`：`core:default` + 窗口最小化/最大化/关闭/拖拽权限 + `dialog:default`（目录选择）。
 - 前端通过 `isDesktop`（检测 `__TAURI_INTERNALS__`）判断运行环境；浏览器预览时窗口与磁盘操作降级。
-- 命令清单（全部只读）：
+- 命令清单（磁盘类全部只读）：
   - `list_volumes`：Windows API 枚举卷（盘符、文件系统、容量、可移动/网络类型）。
   - `list_directory(path)`：只读取一层目录元数据；`symlink_metadata` 不跟随链接，重解析点仅标记不进入。
   - `start_scan(root)` / `set_scan_paused(taskId, paused)` / `cancel_scan(taskId)`：递归扫描，事件 `scan://progress`、`scan://done`，支持暂停、取消、错误上限与最大文件列表。
+  - AI 命令见第 8 节（网络调用，不触碰本地文件）。
 - 体积统一按 1024³ 换算；`VolumeInfo.id` 形如 `C:`，`mount` 形如 `C:\`。
 - 不提供删除、移动、重命名、清理等写操作命令。
 
-## 8. 构建与 CI
+## 8. AI 适配层
+
+```
+AiProviderSettings ──► store/ai.ts（服务商 / 模型 / 分工 / 请求参数）
+        │                     │
+        │                     ├─ persist: filemind.ai（不含密钥）
+        │                     └─ 导入导出 JSON（kind="ai-providers"，剔除密钥）
+        ▼
+services/ai.ts ──invoke──► src-tauri/src/ai.rs
+                                  ├─ keyring ──► Windows 凭据管理器（FileMind / ai:<id>）
+                                  └─ reqwest ──► 厂商 API
+```
+
+### 8.1 协议适配
+
+| 协议 | 模型列表 | 对话 | 鉴权 |
+| --- | --- | --- | --- |
+| `openai` / `openai-compatible` | `GET {base}/models` | `POST {base}/chat/completions` | `Authorization: Bearer` |
+| `anthropic` | `GET {base}/models` | `POST {base}/messages` | `x-api-key` + `anthropic-version: 2023-06-01` |
+| `gemini` | `GET {base}/models` | `POST {base}/models/{model}:generateContent` | `x-goog-api-key` |
+| `ollama` | `GET {base}/api/tags` | `POST {base}/api/chat` | 无 |
+
+- 协议差异集中在 `build_chat_request` / `parse_model_list` / `extract_chat` 三个函数，新增协议只需补分支与前端 `AiProtocol` 联合类型。
+- `extraBody` 会浅合并进请求体，用于厂商特有参数（如 `thinking`、`reasoning_effort`），不覆盖标准字段。
+- 模型能力（视觉 / 推理 / 函数调用）由 `capability_of` 按 Model ID 子串推断，仅作展示提示，不作为调用依据。
+
+### 8.2 命令
+
+| 命令 | 说明 |
+| --- | --- |
+| `ai_list_models(request)` | 拉取模型列表，返回模型、来源与耗时 |
+| `ai_test_connection(request)` | 调用模型列表端点探测连通性，返回是否成功、样本与错误信息 |
+| `ai_chat(request)` | 发起对话，返回内容、Token 统计、耗时与重试次数 |
+| `ai_cancel(requestId)` | 通过 `oneshot` 中止进行中的请求 |
+| `ai_new_request_id()` | 生成请求 ID，供取消使用 |
+| `ai_save_credential` / `ai_load_credential` / `ai_delete_credential` | 凭据写入 / 读取 / 删除 |
+| `ai_credential_status(providerIds)` | 批量返回已保存密钥的服务商 ID |
+
+### 8.3 运行时策略
+
+- 超时默认 60s，clamp 到 5s–300s；重试仅针对 429 / 5xx / 网络错误，最多 2 次，退避 `500ms × 3^attempt`。
+- 错误信息提取 `/error/message`、`/message`、`/msg`，先脱敏（替换密钥与 `sk-` 片段）再截断 300 字符。
+- 取消使用 `tokio::select!` 与 `oneshot`，取消返回「请求已取消」，与网络错误区分。
+- 浏览器端 `services/ai.ts` 在发起真实请求前抛错，界面显示「仅桌面版可用」，不伪造结果。
+
+### 8.4 模型目录
+
+- 发现方式分 `official`（有官方 Models API）、`compatible`（OpenAI 兼容 `/models`）、`manual`（仅手动 Model ID）。
+- 种子模型只收录经官方文档核实的 ID；未核实的一律留空并提示刷新，避免编造模型名。
+- 目录来源与更新日期由 `MODEL_CATALOG_SOURCE` / `MODEL_CATALOG_UPDATED_AT` 展示，刷新后覆盖 `modelsSource` / `modelsUpdatedAt`，同时保留手动添加的模型与收藏状态。
+
+## 9. 构建与 CI
 
 - Vite 6，端口 1420 固定；`manualChunks` 拆分 echarts 与 react。
 - `npm run build` = `tsc --noEmit && vite build`。
 - GitHub Actions：`verify`（类型检查 → 构建 → 单测）、`rust`（前端构建后 `cargo check`）。
-- `npm run tauri build` 产出 `src-tauri/target/release/filemind.exe` 与 `bundle/nsis/FileMind_0.2.0_x64-setup.exe`。
+- `npm run tauri build` 产出 `src-tauri/target/release/filemind.exe` 与 `bundle/nsis/FileMind_0.3.0_x64-setup.exe`。
 - 版本发布流水线暂未启用。
 
-## 9. FluidMotion 能力边界与反馈
+## 10. FluidMotion 能力边界与反馈
 
 使用 `@fluid-motion/core` 0.1.0 时确认的边界（不改其核心引擎，仅在上层适配）：
 
@@ -112,7 +166,7 @@ mock.ts ──► pages ──► components/ui
 - **环境限制**：ESM-only；非活动 `document` 下动画不可用。
 - **未在真实 Tauri / WebView2 窗口实测**：性能数据仅来自 Chromium，不能作为桌面端结论。
 
-## 10. 缓存清理服务契约
+## 11. 缓存清理服务契约
 
 - `src/services/cleanup.ts` 定义 `ScanProgress`、`ScanResult`、`CleanupReport` 等类型，并提供演示实现：扫描逐条枚举 `cacheItems`，清理逐项返回 `ok/error`。
 - 页面只依赖该契约，不直接读取 mock 数组；正式版由 Rust 命令按同一契约返回真实结果。

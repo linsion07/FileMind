@@ -2,6 +2,30 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.3.0] - 2026-12-11
+
+### 新增
+
+- 大模型配置重构为可扩展 Provider Adapter：移除 GPT-4.1 / Claude Sonnet / Qwen Max 等固定模型下拉列表，改为「服务商 → 协议 → 模型目录」三层配置。
+- 新增 `src-tauri/src/ai.rs`：`reqwest` 实现五类协议适配（OpenAI、OpenAI Compatible、Anthropic、Gemini、Ollama），统一模型列表、连接测试、对话与取消命令；错误信息脱敏与截断，429/5xx/网络错误最多重试 2 次并指数退避，超时默认 60s（可配置 5s–300s）。
+- 新增 `src/data/providers.ts`：19 个服务商预设（OpenAI、Anthropic、Gemini、xAI、Mistral、OpenRouter、DeepSeek、MiniMax、Moonshot、阿里百炼、智谱、火山方舟、百度千帆、腾讯混元、华为云 MaaS、Ollama、LM Studio、自定义 OpenAI Compatible、自建服务），标注协议、区域、发现方式与隐私级别。
+- 动态模型发现：官方 Models API 优先，兼容接口走 `/models`，不支持自动发现的服务商回退到可更新模型目录；支持手动 Model ID、刷新、搜索、收藏、启用/停用与能力推断。
+- 新增 `src/components/AiProviderSettings.tsx`：「大模型连接」设置页支持协议与 Base URL、密钥保存/删除、连接测试、模型目录管理、快速/深度模型分工、配置导入导出（不含密钥）。
+- 新增 `src/store/ai.ts`：服务商与模型状态持久化（`filemind.ai`），刷新模型时保留手动模型与收藏；导入配置校验 `kind` 并返回新增/更新/跳过数量。
+- 版本升级至 0.3.0。
+
+### 安全
+
+- API Key 经 `keyring` 写入 Windows 凭据管理器（`FileMind / ai:<providerId>`），前端仅保存 `hasCredential` 布尔值；不进入 localStorage、导出配置、日志或错误信息。
+- 浏览器预览不发起任何真实网络请求，界面明确提示仅在桌面版可用。
+- 请求错误统一脱敏：替换密钥原文与 `sk-` 前缀片段，响应体截断 300 字符。
+
+### 已知限制
+
+- 模型目录仅收录经官方文档核实的 ID，其余需刷新获取；厂商新增模型可直接通过 Models API 或手动 ID 使用。
+- AI 助手页面尚未接入真实对话，成本控制、用量统计、每日额度与分析缓存尚未实现（阶段 B）。
+- 不支持流式输出；对话结果一次性返回。
+
 ## [0.2.0] - 2026-12-10
 
 ### 新增

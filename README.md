@@ -2,7 +2,7 @@
 
 FileMind 是一款面向 Windows 的 AI 智能文件与存储管理桌面应用。它把磁盘容量、文件动态、重复文件、缓存清理、空间分析、NAS 与 AI 建议收敛到一个极简、高信息密度的工作台中。
 
-> 当前版本 **V0.2.0**：已接入 Tauri 后端的**真实只读磁盘能力**（卷枚举、目录浏览、目录扫描），所有真实操作均为只读，不修改、不移动、不删除任何文件。缓存清理、智能分类、重复文件与 AI 建议仍为演示数据，界面均标注「演示数据 / 尚未接入」，不会发起真实清理或大模型请求。
+> 当前版本 **V0.3.0**：在 V0.2.0 的**真实只读磁盘能力**（卷枚举、目录浏览、目录扫描）之上，新增**可扩展的大模型 Provider Adapter**：支持多协议服务商配置、动态模型发现与 Windows 凭据管理器保存密钥。所有磁盘操作仍为只读；缓存清理、智能分类、重复文件与 AI 助手对话仍为演示数据，界面均标注「演示数据 / 尚未接入」，不会发起真实清理。
 
 ## 功能模块
 
@@ -18,12 +18,13 @@ FileMind 是一款面向 Windows 的 AI 智能文件与存储管理桌面应用�
 | 智能管理 | 空间分析 | 真实只读目录扫描（进度 / 暂停 / 取消 / 大文件）+ 演示矩形树图 |
 | 存储设备 | 本地磁盘 C: / D: | 真实容量与文件系统；健康状态、碎片化、温度标注「尚未接入」 |
 | 存储设备 | 外部存储 / NAS | 设备容量、连接状态、远程目录树、传输任务 |
-| 偏好设置 | 设置 | 主题、减少动效、扫描规则、隐私、大模型连接 |
+| 偏好设置 | 设置 | 主题、减少动效、扫描规则、隐私；大模型连接支持多协议服务商、动态模型发现、密钥安全存储 |
 | 偏好设置 | 帮助与反馈 | FAQ、快捷键、版本信息、反馈表单 |
 
 ## 技术栈
 
-- **桌面容器**：Tauri 2（`src-tauri/`，含只读卷枚举、目录浏览与目录扫描命令，需 Rust + MSVC + WebView2）
+- **桌面容器**：Tauri 2（`src-tauri/`，含只读卷枚举、目录浏览、目录扫描命令与 AI Provider Adapter 网络层，需 Rust + MSVC + WebView2）
+- **AI 适配**：Rust 侧 `reqwest` 实现 OpenAI / OpenAI Compatible / Anthropic / Gemini / Ollama 五类协议；密钥经 `keyring` 存入 Windows 凭据管理器
 - **前端**：React 19 + TypeScript 5.8（strict）+ Vite 6
 - **样式**：Tailwind CSS v4 + CSS Variables 设计令牌
 - **状态**：Zustand 5（含 persist）
@@ -51,7 +52,7 @@ npm run tauri build   # 生成 EXE 安装包与可执行文件
 构建产物：
 
 - 可执行文件：`src-tauri/target/release/filemind.exe`
-- 安装包：`src-tauri/target/release/bundle/nsis/FileMind_0.2.0_x64-setup.exe`
+- 安装包：`src-tauri/target/release/bundle/nsis/FileMind_0.3.0_x64-setup.exe`
 
 ## 目录结构
 
@@ -59,16 +60,20 @@ npm run tauri build   # 生成 EXE 安装包与可执行文件
 src/
 ├── components/
 │   ├── ui/              # 统一基础组件库（Button / Dialog / CustomSelect …）
+│   ├── AiProviderSettings.tsx # 大模型服务商配置、模型目录与分工
 │   ├── charts.tsx       # ECharts 封装、热力图、Sparkline、分段进度条
 │   ├── fileIcons.tsx    # 文件类型图标
 │   └── layout.tsx       # 标题栏、侧边栏、工具栏、命令面板、页面头部
 ├── motion/              # Motion Tokens、动画适配层、React hooks、FLIP 布局过渡、AnimatedNumber
 ├── pages/               # 14 个路由页面
 ├── data/mock.ts         # 模拟数据层（唯一数据源）
+├── data/providers.ts    # 服务商预设、协议说明与模型目录元数据
 ├── services/window.ts   # Tauri 窗口控制服务
 ├── services/system.ts   # 真实磁盘契约：卷枚举、目录浏览、只读扫描（Tauri）
+├── services/ai.ts       # AI 契约：模型列表、连接测试、对话、凭据（Tauri）
 ├── services/cleanup.ts  # 缓存扫描/清理服务契约（演示实现，正式版由 Rust 返回）
 ├── store/app.ts         # 应用状态与 Toast
+├── store/ai.ts          # 服务商、模型目录、请求参数与快速/深度分工
 ├── hooks/               # 主题与图表配色
 ├── lib/                 # 格式化与工具函数
 ├── navigation.ts        # 路由与导航定义
@@ -83,11 +88,14 @@ docs/                    # 架构、设计系统与进度文档
 - [docs/architecture.md](./docs/architecture.md) — 分层架构与数据流
 - [docs/design-system.md](./docs/design-system.md) — 设计令牌与组件规范
 - [docs/progress.md](./docs/progress.md) — 开发进度与验证记录
+- [docs/security.md](./docs/security.md) — 凭据存储、隐私边界与只读约束
 - [CHANGELOG.md](./CHANGELOG.md) — 版本变更
 
 ## 安全
 
-仓库不包含任何密钥、凭据、用户文件或索引数据。`.gitignore` 已排除 `node_modules`、`dist`、Rust `target`、`.env`、本地数据库与日志。若需配置真实模型 API，请使用未入库的 `.env.local`。
+仓库不包含任何密钥、凭据、用户文件或索引数据。`.gitignore` 已排除 `node_modules`、`dist`、Rust `target`、`.env`、本地数据库与日志。
+
+大模型 API Key 不在配置文件、前端状态、导入导出文件或日志中保存：桌面端通过 `keyring` 写入 **Windows 凭据管理器**（条目前缀 `FileMind / ai:<providerId>`），前端只记录「是否已保存」布尔值。配置导出会主动剔除任何密钥字段。
 
 真实磁盘能力严格只读：卷枚举走 Windows API，目录浏览只读取一层元数据，扫描使用 `symlink_metadata` 且**不跟随符号链接与目录联接点**；不提供任何删除、移动、清理命令。
 

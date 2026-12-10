@@ -1,6 +1,6 @@
 # 开发进度
 
-> 最后更新：2026-12-10 · v0.2.0
+> 最后更新：2026-12-11 · v0.3.0
 > 每次完成功能/修复后更新本文件，并与代码一起提交。
 
 ## 仓库
@@ -30,10 +30,23 @@
 | P11 | FluidMotion 动效系统与 Motion Tokens | 已完成 |
 | P12 | 缓存清理状态机与数据过渡 | 已完成 |
 | P13 | Tauri 真实只读磁盘能力（卷、目录、扫描） | 已完成 |
-| P14 | 大模型 API 对接 | 未开始 |
+| P14 | 大模型 Provider Adapter、凭据与动态模型发现 | 阶段 A 已完成（阶段 B 进行中） |
 | P15 | Windows EXE 打包与发布 | 已完成（NSIS EXE 已产出并验证） |
 
 ## 近期完成（倒序）
+
+### 2026-12-11 · V0.3.0 大模型 Provider Adapter（阶段 A）
+
+- 移除设置页固定模型列表（GPT-4.1 / Claude Sonnet / Qwen Max / Ollama 演示项），新增 `src/components/AiProviderSettings.tsx`：服务商列表、协议与 Base URL、密钥保存/删除、连接测试、模型目录、快速/深度分工、配置导入导出。
+- 新增 `src-tauri/src/ai.rs`：`reqwest` 实现 OpenAI / OpenAI Compatible / Anthropic / Gemini / Ollama 五类协议，命令 `ai_list_models`、`ai_test_connection`、`ai_chat`、`ai_cancel`、`ai_new_request_id`、凭据读写与状态查询；支持 `extraBody`、超时 clamp、429/5xx 重试退避、错误脱敏与取消。
+- 新增 `src/data/providers.ts`：19 个服务商预设（国际 / 国内 / 本地 / 自建），标注协议、区域、发现方式与隐私级别；种子模型仅收录经官方文档核实的 ID，其余依赖 Models API。
+- 新增 `src/services/ai.ts` 与 `src/store/ai.ts`：桌面端真实调用，浏览器端明确报错；模型目录持久化，刷新时保留手动模型与收藏，导入配置返回新增/更新/跳过统计。
+- 新增 `docs/security.md`：凭据存储、网络边界、隐私默认值、只读约束与阶段 C 清理前置规则。
+- 版本升级 0.3.0（package.json / package-lock / tauri.conf.json / Cargo.toml / `APP_VERSION`）。
+
+**验证**：`npm run typecheck` 通过；`npm run test` 通过（12 tests）；`npm run build` 通过；`cargo check` 通过（退出码 0）。真实窗口中的模型列表、连接测试与对话尚未逐一实测，阶段 B 接入 AI 助手页面时统一验收。
+
+**未完成（阶段 B / C）**：成本控制（本地优先、聚合、缓存、Token 统计、每日额度、价格）、数据预览与目录范围控制、AI 助手真实对话、Rust 真实清理。
 
 ### 2026-12-10 · V0.2.0 真实只读磁盘能力
 
@@ -105,11 +118,12 @@
 | Tauri 真实窗口 | 通过（V0.2.0：卷枚举、目录浏览、扫描暂停/继续/取消） |
 | Windows 打包 | 通过（filemind.exe + NSIS 安装包；打包后真实窗口复验容量与目录） |
 | 真实磁盘只读性 | 通过（未跟随重解析点；无写操作命令） |
+| `cargo check`（V0.3.0 AI 适配层） | 通过（退出码 0） |
 
 ## 下一步
 
-1. 将 `src/services/cleanup.ts` 的清理契约接到 Rust 命令：删除前二次确认、回收站与权限校验，逐项返回真实结果。
-2. 引入持久化索引数据库，支持增量扫描与跨会话统计。
-3. 接入 SMART 只读接口，替换磁盘页「尚未接入」项。
-4. 接入模型 API 前先完成密钥安全存储方案（系统钥匙串）。
+1. 阶段 B：成本控制与隐私——本地规则优先判定、同类请求聚合、分析结果缓存与重复文件复用、Token 统计、每日额度与自定义价格、快速/深度模型分工落地；AI 助手页接入真实 `ai_chat`，提供「将发送的数据」预览与允许分析目录范围；AI 不可用时本地功能保持正常。
+2. 阶段 C：`src/services/cleanup.ts` 契约接到 Rust 命令——隔离区/回收站、恢复与撤销、操作日志、保护规则、路径与权限二次校验、部分失败与占用处理；先在临时测试目录完成创建→隔离→恢复→校验，禁止触碰用户真实文件。
+3. 引入持久化索引数据库，支持增量扫描与跨会话统计。
+4. 接入 SMART 只读接口，替换磁盘页「尚未接入」项。
 5. 补齐 Windows 发布流水线（签名、版本号、自动构建 EXE）。

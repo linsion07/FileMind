@@ -1,28 +1,23 @@
 import { useState } from "react";
 import {
   Bell,
-  Bot,
   BrainCircuit,
-  Cpu,
-  Eye,
-  EyeOff,
   Fingerprint,
   Monitor,
   Moon,
   Palette,
   ScanLine,
   ShieldCheck,
-  Sparkles,
   Sun,
 } from "lucide-react";
 import { PageHeader } from "@/components/layout";
+import { AiProviderSettings } from "@/components/AiProviderSettings";
 import {
   Badge,
   Button,
   CustomSelect,
   Panel,
   Switch,
-  TextInput,
   type SelectOption,
 } from "@/components/ui";
 import { useAppStore, toast, type ThemeMode } from "@/store/app";
@@ -39,66 +34,11 @@ const sections: { id: SectionId; label: string; icon: typeof Palette; hint: stri
   { id: "notifications", label: "通知", icon: Bell, hint: "提醒方式" },
 ];
 
-function ModelGlyph({ children }: { children: React.ReactNode }) {
-  return (
-    <span className="flex size-5 shrink-0 items-center justify-center rounded-[5px] border border-line bg-panel-alt text-ink-2 [&>svg]:size-3">
-      {children}
-    </span>
-  );
-}
-
 const frequencyOptions: SelectOption[] = [
   { value: "1h", label: "每 1 小时", subtitle: "索引最及时，资源占用略高" },
   { value: "6h", label: "每 6 小时", subtitle: "推荐 · 兼顾及时性与性能" },
   { value: "24h", label: "每天", subtitle: "适合大容量磁盘" },
   { value: "manual", label: "仅手动", subtitle: "不自动更新索引" },
-];
-
-const modelOptions: SelectOption[] = [
-  {
-    value: "claude-sonnet",
-    label: "Claude Sonnet",
-    subtitle: "Anthropic · 质量与速度均衡",
-    keywords: ["anthropic", "claude"],
-    icon: (
-      <ModelGlyph>
-        <Sparkles />
-      </ModelGlyph>
-    ),
-  },
-  {
-    value: "gpt-4.1",
-    label: "GPT-4.1",
-    subtitle: "OpenAI · 通用文件分析",
-    keywords: ["openai", "gpt"],
-    icon: (
-      <ModelGlyph>
-        <Bot />
-      </ModelGlyph>
-    ),
-  },
-  {
-    value: "qwen",
-    label: "Qwen Max",
-    subtitle: "通义千问 · 中文语境优化",
-    keywords: ["qwen", "tongyi", "通义"],
-    icon: (
-      <ModelGlyph>
-        <BrainCircuit />
-      </ModelGlyph>
-    ),
-  },
-  {
-    value: "local",
-    label: "Ollama 本地模型",
-    subtitle: "离线运行 · 文件不出本机",
-    keywords: ["ollama", "local", "本地"],
-    icon: (
-      <ModelGlyph>
-        <Cpu />
-      </ModelGlyph>
-    ),
-  },
 ];
 
 const adviceOptions: SelectOption[] = [
@@ -119,10 +59,6 @@ export default function Settings() {
   const [autoScan, setAutoScan] = useState(true);
   const [indexContent, setIndexContent] = useState(false);
   const [autoClassify, setAutoClassify] = useState(true);
-  const [showKey, setShowKey] = useState(false);
-  const [apiKey, setApiKey] = useState("sk-demo-••••••••••••••••");
-  const [model, setModel] = useState("claude-sonnet");
-  const [baseUrl, setBaseUrl] = useState("https://api.anthropic.com");
   const [frequency, setFrequency] = useState("6h");
   const [adviceStyle, setAdviceStyle] = useState("balanced");
   const [desktopNotice, setDesktopNotice] = useState(true);
@@ -311,63 +247,7 @@ export default function Settings() {
 
           {section === "model" ? (
             <>
-              <Panel>
-                <SectionHeader
-                  title="大模型连接"
-                  description="用于 AI 助手的分析建议。当前为演示配置，不会发起真实请求。"
-                  badge={<Badge tone="warning">演示配置</Badge>}
-                />
-                <Row label="服务提供方" description="支持 Anthropic、OpenAI 兼容接口与本地模型。">
-                  <CustomSelect<string>
-                    value={model}
-                    onChange={setModel}
-                    ariaLabel="模型"
-                    searchable
-                    searchPlaceholder="搜索模型或提供方"
-                    className="w-[210px]"
-                    minMenuWidth={248}
-                    options={modelOptions}
-                  />
-                </Row>
-                <Row label="API 地址" description="兼容 OpenAI 格式的自定义端点。">
-                  <TextInput
-                    value={baseUrl}
-                    onChange={(event) => setBaseUrl(event.target.value)}
-                    className="w-[280px] font-mono text-[11.5px]"
-                    aria-label="API 地址"
-                  />
-                </Row>
-                <Row label="API 密钥" description="仅保存在本机钥匙串，演示中不会上传。">
-                  <div className="flex items-center gap-1.5">
-                    <div className="relative">
-                      <TextInput
-                        type={showKey ? "text" : "password"}
-                        value={apiKey}
-                        onChange={(event) => setApiKey(event.target.value)}
-                        className="w-[220px] pr-8 font-mono text-[11.5px]"
-                        aria-label="API 密钥"
-                      />
-                      <button
-                        type="button"
-                        aria-label={showKey ? "隐藏密钥" : "显示密钥"}
-                        onClick={() => setShowKey(!showKey)}
-                        className="absolute right-1.5 top-1/2 -translate-y-1/2 text-ink-3 hover:text-ink"
-                      >
-                        {showKey ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
-                      </button>
-                    </div>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() =>
-                        toast("演示连接成功", "已模拟校验 API 配置，未发起真实网络请求。", "success")
-                      }
-                    >
-                      测试连接
-                    </Button>
-                  </div>
-                </Row>
-              </Panel>
+              <AiProviderSettings />
               <Panel>
                 <SectionHeader title="分析偏好" description="控制 AI 建议的保守程度与输出语言。" />
                 <Row label="建议风格" description="保守模式只给出可安全执行的建议。">
