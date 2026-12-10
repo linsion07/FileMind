@@ -84,7 +84,7 @@ export function TitleBar() {
 
       <div className="pointer-events-none flex flex-1 items-center justify-center">
         <span className="text-[11px] text-ink-3">
-          本机工作区 · <span className="text-ink-2">ASUS</span>
+          本机工作区 · <span className="text-ink-2">本地设备</span>
         </span>
       </div>
 

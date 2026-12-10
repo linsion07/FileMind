@@ -1,6 +1,6 @@
 import type { RouteId } from "@/navigation";
 
-export const APP_VERSION = "0.3.0";
+export const APP_VERSION = "0.4.0";
 
 /* ------------------------------------------------------------------ */
 /* Storage devices                                                     */
@@ -252,7 +252,7 @@ export const recentChanges: RecentChange[] = [
     type: "新增",
     sizeMB: 2.4,
     time: "18 分钟前",
-    path: "C:\\Users\\ASUS\\Documents\\产品路线图 2026.docx",
+    path: "C:\\Users\\Demo\\Documents\\产品路线图 2026.docx",
   },
   {
     id: "rc-3",
@@ -262,7 +262,7 @@ export const recentChanges: RecentChange[] = [
     type: "新增",
     sizeMB: 842,
     time: "42 分钟前",
-    path: "C:\\Users\\ASUS\\Videos\\屏幕录制 2026-12-10.mp4",
+    path: "C:\\Users\\Demo\\Videos\\屏幕录制 2026-12-10.mp4",
   },
   {
     id: "rc-4",
@@ -282,7 +282,7 @@ export const recentChanges: RecentChange[] = [
     type: "下载",
     sizeMB: 18.2,
     time: "2 小时前",
-    path: "C:\\Users\\ASUS\\Downloads\\设计规范 v3.pdf",
+    path: "C:\\Users\\Demo\\Downloads\\设计规范 v3.pdf",
   },
   {
     id: "rc-6",
@@ -551,7 +551,7 @@ export const files: FileItem[] = [
     modifiedFull: "2026-12-10 15:10",
     tag: "待整理",
     folderId: "videos",
-    path: "C:\\Users\\ASUS\\Videos\\屏幕录制 2026-12-10.mp4",
+    path: "C:\\Users\\Demo\\Videos\\屏幕录制 2026-12-10.mp4",
     aiNote: "4K 屏幕录制，建议压缩后归档。",
     owner: "我",
   },
@@ -590,7 +590,7 @@ export const files: FileItem[] = [
     modifiedFull: "2026-12-10 13:44",
     tag: "下载",
     folderId: "downloads",
-    path: "C:\\Users\\ASUS\\Downloads\\设计规范 v3.pdf",
+    path: "C:\\Users\\Demo\\Downloads\\设计规范 v3.pdf",
     aiNote: "来自 linear.app 的设计规范文档。",
     owner: "我",
   },
@@ -629,7 +629,7 @@ export const files: FileItem[] = [
     modifiedFull: "2026-12-04 20:10",
     tag: "安装包",
     folderId: "downloads",
-    path: "C:\\Users\\ASUS\\Downloads\\FileMind-0.1.0.dmg",
+    path: "C:\\Users\\Demo\\Downloads\\FileMind-0.1.0.dmg",
     aiNote: "安装包，存在 2 个重复副本。",
     owner: "我",
   },
@@ -724,7 +724,7 @@ export const cacheItems: CacheItem[] = [
   },
   {
     id: "c-7",
-    path: "C:\\Users\\ASUS\\AppData\\Local\\Temp",
+    path: "C:\\Users\\Demo\\AppData\\Local\\Temp",
     software: "系统临时文件",
     sizeGB: 1.9,
     risk: "safe",
@@ -806,7 +806,7 @@ export const duplicateGroups: DuplicateGroup[] = [
     files: [
       { id: "d1-1", name: "品牌提案终版.fig", path: "D:\\Projects\\品牌升级\\品牌提案终版.fig", sizeGB: 2.0, modified: "2026-11-28", keep: true },
       { id: "d1-2", name: "品牌提案终版 副本.fig", path: "D:\\Design\\备份\\品牌提案终版 副本.fig", sizeGB: 2.0, modified: "2026-11-28" },
-      { id: "d1-3", name: "品牌提案终版 (1).fig", path: "C:\\Users\\ASUS\\Downloads\\品牌提案终版 (1).fig", sizeGB: 2.0, modified: "2026-11-29" },
+      { id: "d1-3", name: "品牌提案终版 (1).fig", path: "C:\\Users\\Demo\\Downloads\\品牌提案终版 (1).fig", sizeGB: 2.0, modified: "2026-11-29" },
     ],
     reclaimGB: 4.0,
     similarity: 100,
@@ -816,7 +816,7 @@ export const duplicateGroups: DuplicateGroup[] = [
     name: "FileMind-0.1.0.dmg",
     kind: "app",
     files: [
-      { id: "d2-1", name: "FileMind-0.1.0.dmg", path: "C:\\Users\\ASUS\\Downloads\\FileMind-0.1.0.dmg", sizeGB: 0.6, modified: "2026-12-04", keep: true },
+      { id: "d2-1", name: "FileMind-0.1.0.dmg", path: "C:\\Users\\Demo\\Downloads\\FileMind-0.1.0.dmg", sizeGB: 0.6, modified: "2026-12-04", keep: true },
       { id: "d2-2", name: "FileMind-0.1.0 (2).dmg", path: "D:\\Archive\\安装包\\FileMind-0.1.0 (2).dmg", sizeGB: 0.6, modified: "2026-12-04" },
     ],
     reclaimGB: 0.6,
@@ -842,8 +842,8 @@ export const duplicateGroups: DuplicateGroup[] = [
     files: [
       { id: "d4-1", name: "产品图-白底-01.jpg", path: "D:\\Media\\产品图\\产品图-白底-01.jpg", sizeGB: 0.05, modified: "2026-09-18", keep: true },
       { id: "d4-2", name: "产品图-白底-01 副本.jpg", path: "D:\\Media\\产品图\\副本\\产品图-白底-01 副本.jpg", sizeGB: 0.05, modified: "2026-09-18" },
-      { id: "d4-3", name: "产品图-白底-01 (1).jpg", path: "C:\\Users\\ASUS\\Pictures\\产品图-白底-01 (1).jpg", sizeGB: 0.05, modified: "2026-09-19" },
-      { id: "d4-4", name: "产品图-白底-01 (2).jpg", path: "C:\\Users\\ASUS\\Pictures\\产品图-白底-01 (2).jpg", sizeGB: 0.05, modified: "2026-09-19" },
+      { id: "d4-3", name: "产品图-白底-01 (1).jpg", path: "C:\\Users\\Demo\\Pictures\\产品图-白底-01 (1).jpg", sizeGB: 0.05, modified: "2026-09-19" },
+      { id: "d4-4", name: "产品图-白底-01 (2).jpg", path: "C:\\Users\\Demo\\Pictures\\产品图-白底-01 (2).jpg", sizeGB: 0.05, modified: "2026-09-19" },
       { id: "d4-5", name: "产品图-白底-01 (3).jpg", path: "E:\\素材\\产品图-白底-01 (3).jpg", sizeGB: 0.05, modified: "2026-09-20" },
       { id: "d4-6", name: "产品图-白底-01 (4).jpg", path: "E:\\素材\\产品图-白底-01 (4).jpg", sizeGB: 0.05, modified: "2026-09-20" },
     ],
@@ -936,7 +936,7 @@ export interface LargeFolder {
 }
 
 export const largestFolders: LargeFolder[] = [
-  { path: "C:\\Users\\ASUS\\AppData", name: "AppData", sizeGB: 186.4, files: 84210, delta: "+4.2 GB", category: "应用数据" },
+  { path: "C:\\Users\\Demo\\AppData", name: "AppData", sizeGB: 186.4, files: 84210, delta: "+4.2 GB", category: "应用数据" },
   { path: "D:\\Projects", name: "Projects", sizeGB: 142.8, files: 12084, delta: "+1.8 GB", category: "项目" },
   { path: "D:\\Media", name: "Media", sizeGB: 128.6, files: 4820, delta: "+6.4 GB", category: "素材" },
   { path: "C:\\Program Files", name: "Program Files", sizeGB: 96.2, files: 62840, delta: "0", category: "应用" },
@@ -955,11 +955,11 @@ export interface LargeFile {
 }
 
 export const largestFiles: LargeFile[] = [
-  { id: "lf-1", name: "屏幕录制 2026-12-10.mp4", kind: "video", sizeGB: 0.84, path: "C:\\Users\\ASUS\\Videos", lastUsed: "今天" },
+  { id: "lf-1", name: "屏幕录制 2026-12-10.mp4", kind: "video", sizeGB: 0.84, path: "C:\\Users\\Demo\\Videos", lastUsed: "今天" },
   { id: "lf-2", name: "客户资料备份.zip", kind: "archive", sizeGB: 4.8, path: "D:\\Archive", lastUsed: "1 小时前" },
   { id: "lf-3", name: "发布会背景-主视觉.mp4", kind: "video", sizeGB: 2.7, path: "D:\\Media\\发布会", lastUsed: "32 天前" },
   { id: "lf-4", name: "Q4 品牌视觉方案.fig", kind: "design", sizeGB: 0.13, path: "D:\\Projects\\品牌升级", lastUsed: "10 分钟前" },
-  { id: "lf-5", name: "Premiere 媒体缓存", kind: "archive", sizeGB: 5.6, path: "C:\\Users\\ASUS\\AppData", lastUsed: "3 天前" },
+  { id: "lf-5", name: "Premiere 媒体缓存", kind: "archive", sizeGB: 5.6, path: "C:\\Users\\Demo\\AppData", lastUsed: "3 天前" },
   { id: "lf-6", name: "产品演示-完整版.mov", kind: "video", sizeGB: 3.4, path: "E:\\备份\\发布会", lastUsed: "96 天前" },
 ];
 
@@ -1220,9 +1220,9 @@ export interface ClassificationItem {
 }
 
 export const classificationQueue: ClassificationItem[] = [
-  { id: "cq-1", name: "2026-12-品牌海报-终稿.png", kind: "image", currentPath: "C:\\Users\\ASUS\\Downloads", suggestedFolder: "设计资源 / 品牌素材", confidence: 96, reason: "文件名与尺寸匹配品牌物料规范" },
+  { id: "cq-1", name: "2026-12-品牌海报-终稿.png", kind: "image", currentPath: "C:\\Users\\Demo\\Downloads", suggestedFolder: "设计资源 / 品牌素材", confidence: 96, reason: "文件名与尺寸匹配品牌物料规范" },
   { id: "cq-2", name: "客户会议纪要-1209.docx", kind: "doc", currentPath: "D:\\Projects\\客户项目", suggestedFolder: "项目资料 / 客户项目 / 会议纪要", confidence: 92, reason: "内容包含客户名称与会议日期" },
-  { id: "cq-3", name: "录屏 2026-12-10 15-10.mp4", kind: "video", currentPath: "C:\\Users\\ASUS\\Videos", suggestedFolder: "视频项目 / 屏幕录制", confidence: 88, reason: "命名模式与已知录屏工具一致" },
-  { id: "cq-4", name: "发票-差旅-1128.pdf", kind: "doc", currentPath: "C:\\Users\\ASUS\\Downloads", suggestedFolder: "文档归档 / 财务 / 2026", confidence: 97, reason: "识别到发票版式与金额字段" },
+  { id: "cq-3", name: "录屏 2026-12-10 15-10.mp4", kind: "video", currentPath: "C:\\Users\\Demo\\Videos", suggestedFolder: "视频项目 / 屏幕录制", confidence: 88, reason: "命名模式与已知录屏工具一致" },
+  { id: "cq-4", name: "发票-差旅-1128.pdf", kind: "doc", currentPath: "C:\\Users\\Demo\\Downloads", suggestedFolder: "文档归档 / 财务 / 2026", confidence: 97, reason: "识别到发票版式与金额字段" },
   { id: "cq-5", name: "旧版图标备份.zip", kind: "archive", currentPath: "D:\\Design\\图标库", suggestedFolder: "归档 / 设计备份", confidence: 74, reason: "文件名包含备份标识且 120 天未访问" },
 ];

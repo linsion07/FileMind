@@ -9,6 +9,7 @@ import {
   type ProviderRegion,
   type SeedModel,
 } from "@/data/providers";
+import { MAX_CACHE_ENTRIES, type CachedAnswer, type ModelPrice, type PriceCurrency } from "@/lib/aiPolicy";
 
 export type ModelSource = "seed" | "remote" | "manual";
 
@@ -78,6 +79,50 @@ const DEFAULT_REQUEST: AiRequestConfig = {
 
 const SEED_LABEL = `内置种子目录 · ${MODEL_CATALOG_SOURCE}`;
 
+/* ------------------------------------------------------------------ */
+/* 成本控制、额度与隐私                                                */
+/* ------------------------------------------------------------------ */
+
+export interface AiUsageRecord {
+  id: string;
+  /** 毫秒时间戳 */
+  at: number;
+  /** 本地日期 YYYY-MM-DD，额度按此字段重置 */
+  day: string;
+  providerId: string;
+  modelId: string;
+  role: AiRole;
+  /** cache 表示命中了本地分析缓存，没有产生新的推理费用 */
+  source: "cloud" | "cache";
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  latencyMs: number;
+  cost: number | null;
+  currency: PriceCurrency | null;
+}
+
+export interface AiQuotaConfig {
+  enabled: boolean;
+  /** 每日请求上限，0 表示不限额 */
+  dailyRequests: number;
+}
+
+export interface AiPrivacyConfig {
+  /** 发送前对用户名、个人目录与邮箱脱敏 */
+  maskPaths: boolean;
+  /** 允许分析的目录范围，为空表示不附加任何本地路径 */
+  scopeDirectories: string[];
+}
+
+const DEFAULT_QUOTA: AiQuotaConfig = { enabled: true, dailyRequests: 50 };
+const DEFAULT_PRIVACY: AiPrivacyConfig = { maskPaths: true, scopeDirectories: [] };
+const MAX_USAGE_RECORDS = 500;
+
+export function priceKey(providerId: string, modelId: string): string {
+  return `${providerId}::${modelId}`;
+}
+
 function seedToModel(seed: SeedModel, updatedAt: string): AiModel {
   return {
     modelId: seed.modelId,
@@ -122,6 +167,11 @@ interface AiState {
   providers: AiProviderConfig[];
   activeProviderId: string | null;
   roles: { fast: AiRoleBinding | null; deep: AiRoleBinding | null };
+  usage: AiUsageRecord[];
+  quota: AiQuotaConfig;
+  prices: Record<string, ModelPrice>;
+  privacy: AiPrivacyConfig;
+  cache: CachedAnswer[];
 
   selectProvider: (id: string | null) => void;
   addProviderFromPreset: (presetId: string) => string | null;
@@ -144,6 +194,14 @@ interface AiState {
   setRole: (role: AiRole, binding: AiRoleBinding | null) => void;
   exportConfig: () => string;
   importConfig: (raw: string) => ImportResult;
+
+  recordUsage: (record: AiUsageRecord) => void;
+  clearUsage: () => void;
+  setQuota: (patch: Partial<AiQuotaConfig>) => void;
+  setPrice: (providerId: string, modelId: string, patch: Partial<ModelPrice>) => void;
+  setPrivacy: (patch: Partial<AiPrivacyConfig>) => void;
+  putCache: (entry: CachedAnswer) => void;
+  clearCache: () => void;
 }
 
 function resolveBinding(models: AiModel[], binding: AiRoleBinding | null): AiRoleBinding | null {
@@ -157,6 +215,11 @@ export const useAiStore = create<AiState>()(
       providers: [],
       activeProviderId: null,
       roles: { fast: null, deep: null },
+      usage: [],
+      quota: { ...DEFAULT_QUOTA },
+      prices: {},
+      privacy: { ...DEFAULT_PRIVACY },
+      cache: [],
 
       selectProvider: (id) => set({ activeProviderId: id }),
 
@@ -448,10 +511,49 @@ export const useAiStore = create<AiState>()(
         set({ providers: next, roles, activeProviderId: get().activeProviderId ?? next[0]?.id ?? null });
         return { added, updated, skipped };
       },
+
+      recordUsage: (record) => {
+        const usage = [...get().usage, record].slice(-MAX_USAGE_RECORDS);
+        set({ usage });
+      },
+
+      clearUsage: () => set({ usage: [] }),
+
+      setQuota: (patch) => set({ quota: { ...get().quota, ...patch } }),
+
+      setPrice: (providerId, modelId, patch) => {
+        const key = priceKey(providerId, modelId);
+        const current = get().prices[key] ?? {
+          inputPerMillion: null,
+          outputPerMillion: null,
+          currency: "CNY" as PriceCurrency,
+        };
+        set({ prices: { ...get().prices, [key]: { ...current, ...patch } } });
+      },
+
+      setPrivacy: (patch) => set({ privacy: { ...get().privacy, ...patch } }),
+
+      putCache: (entry) => {
+        const rest = get().cache.filter((item) => item.key !== entry.key);
+        set({ cache: [entry, ...rest].slice(0, MAX_CACHE_ENTRIES) });
+      },
+
+      clearCache: () => set({ cache: [] }),
     }),
     {
       name: "filemind.ai",
-      version: 1,
+      version: 2,
+      migrate: (persisted) => {
+        const state = (persisted ?? {}) as Partial<AiState>;
+        return {
+          ...state,
+          usage: state.usage ?? [],
+          quota: { ...DEFAULT_QUOTA, ...(state.quota ?? {}) },
+          prices: state.prices ?? {},
+          privacy: { ...DEFAULT_PRIVACY, ...(state.privacy ?? {}) },
+          cache: state.cache ?? [],
+        } as AiState;
+      },
       partialize: (state) => ({
         providers: state.providers.map((provider) => ({
           ...provider,
@@ -459,6 +561,11 @@ export const useAiStore = create<AiState>()(
         })),
         activeProviderId: state.activeProviderId,
         roles: state.roles,
+        usage: state.usage.slice(-200),
+        quota: state.quota,
+        prices: state.prices,
+        privacy: state.privacy,
+        cache: state.cache,
       }),
     },
   ),

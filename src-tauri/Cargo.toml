@@ -1,6 +1,6 @@
 [package]
 name = "filemind"
-version = "0.3.0"
+version = "0.4.0"
 description = "FileMind · AI 文件与存储管理"
 authors = ["FileMind"]
 edition = "2021"

@@ -1,6 +1,6 @@
 # 开发进度
 
-> 最后更新：2026-12-11 · v0.3.0
+> 最后更新：2026-12-11 · v0.4.0
 > 每次完成功能/修复后更新本文件，并与代码一起提交。
 
 ## 仓库
@@ -30,10 +30,23 @@
 | P11 | FluidMotion 动效系统与 Motion Tokens | 已完成 |
 | P12 | 缓存清理状态机与数据过渡 | 已完成 |
 | P13 | Tauri 真实只读磁盘能力（卷、目录、扫描） | 已完成 |
-| P14 | 大模型 Provider Adapter、凭据与动态模型发现 | 阶段 A 已完成（阶段 B 进行中） |
+| P14 | 大模型 Provider Adapter、成本控制与隐私 | 阶段 A / B 已完成（阶段 C 属于 P16） |
 | P15 | Windows EXE 打包与发布 | 已完成（NSIS EXE 已产出并验证） |
+| P16 | Rust 真实清理与安全机制 | 未开始 |
 
 ## 近期完成（倒序）
+
+### 2026-12-11 · V0.4.0 AI 成本控制与隐私（阶段 B）
+
+- 新增 `src/lib/aiPolicy.ts`（纯函数）：本地意图分类（容量 / 清理 / 重复 / 大文件 / 查找 / 报告 / 未知）、`isLocallyAnswerable`、`recommendRole`、缓存键（FNV-1a，含问题、Model ID、目录范围、脱敏状态、提示词版本）、`CACHE_TTL_MS`（30 分钟）与 `MAX_CACHE_ENTRIES`（60）、`maskSensitiveText`（用户名、`C:\Users\<名>`、邮箱）、`estimateTokens`、`computeCost` / `formatCost`、`localDayKey` / `quotaState`、`backoffDelayMs`、`groupQuestionsByIntent`。
+- 新增 `src/lib/aiPolicy.test.ts`：22 个用例覆盖上述纯函数。
+- `src/store/ai.ts`：新增 `usage`（最多 500 条）、`quota`（默认 50 次/日）、`prices`、`privacy`（默认脱敏、目录范围为空）、`cache` 状态与 `recordUsage` / `clearUsage` / `setQuota` / `setPrice` / `setPrivacy` / `putCache` / `clearCache`；persist 升级 `version: 2`，持久化用量最近 200 条。
+- `src/pages/AIAssistant.tsx` 重写：先本地判定再决定是否调用模型；未配置 / 浏览器预览 / 额度超限 / 缓存命中 / 失败取消各有独立路径；消息标注「演示会话 / 模型回答 / 缓存结果 / 本地规则」；新增「发送预览」「用量与额度」两个对话框与快速/深度切换。
+- 本地规则回答改由 `buildLocalAnswer` 生成：桌面端容量使用真实 `listVolumes`，其余基于演示数据并明确标注「本地规则结果 · 未调用大模型」。
+
+**验证**：`npm run typecheck` 通过；`npm run test` 通过（3 文件 34 tests）；`npm run build` 通过。浏览器预览（1440×900）验证：发送「哪些缓存可以清理」返回本地规则徽标与「未调用大模型」说明；配置 Ollama + llama3.2 后仍不触发模型调用；额度面板可添加允许目录 `D:\Projects`、保存价格 2/8 CNY 并持久化；发送预览展示系统提示词与目录范围；控制台 0 error 0 warning。
+
+**未验证**：真实模型调用需要用户自己的 API Key，本轮未取得有效凭据，因此未在真实 Tauri 窗口完成端到端对话验证，文档不宣称调用质量或性能结论。
 
 ### 2026-12-11 · V0.3.0 大模型 Provider Adapter（阶段 A）
 
@@ -46,7 +59,7 @@
 
 **验证**：`npm run typecheck` 通过；`npm run test` 通过（12 tests）；`npm run build` 通过；`cargo check` 通过（退出码 0）。真实窗口中的模型列表、连接测试与对话尚未逐一实测，阶段 B 接入 AI 助手页面时统一验收。
 
-**未完成（阶段 B / C）**：成本控制（本地优先、聚合、缓存、Token 统计、每日额度、价格）、数据预览与目录范围控制、AI 助手真实对话、Rust 真实清理。
+**未完成（阶段 B / C）**：成本控制、数据预览与目录范围控制、AI 助手真实对话已在 V0.4.0（阶段 B）落地；真实清理仍待阶段 C。
 
 ### 2026-12-10 · V0.2.0 真实只读磁盘能力
 
@@ -113,17 +126,19 @@
 | 控制台错误 | 无 |
 | CustomSelect 交互用例 | 通过（见上文） |
 | 动效：页面过渡 / 数据过渡 / 清理状态机 | 通过（Chromium 观察值） |
-| `npm run test` | 通过（12 tests） |
+| `npm run test` | 通过（3 文件 34 tests） |
 | GitHub Actions | 通过（Typecheck · Build · Test 41s；Rust compile check 3m43s） |
 | Tauri 真实窗口 | 通过（V0.2.0：卷枚举、目录浏览、扫描暂停/继续/取消） |
 | Windows 打包 | 通过（filemind.exe + NSIS 安装包；打包后真实窗口复验容量与目录） |
 | 真实磁盘只读性 | 通过（未跟随重解析点；无写操作命令） |
 | `cargo check`（V0.3.0 AI 适配层） | 通过（退出码 0） |
+| AI 本地优先 / 缓存 / 额度 / 脱敏（V0.4.0 浏览器验证） | 通过（控制台无错误；真实模型调用待用户凭据验证） |
 
 ## 下一步
 
-1. 阶段 B：成本控制与隐私——本地规则优先判定、同类请求聚合、分析结果缓存与重复文件复用、Token 统计、每日额度与自定义价格、快速/深度模型分工落地；AI 助手页接入真实 `ai_chat`，提供「将发送的数据」预览与允许分析目录范围；AI 不可用时本地功能保持正常。
-2. 阶段 C：`src/services/cleanup.ts` 契约接到 Rust 命令——隔离区/回收站、恢复与撤销、操作日志、保护规则、路径与权限二次校验、部分失败与占用处理；先在临时测试目录完成创建→隔离→恢复→校验，禁止触碰用户真实文件。
-3. 引入持久化索引数据库，支持增量扫描与跨会话统计。
-4. 接入 SMART 只读接口，替换磁盘页「尚未接入」项。
-5. 补齐 Windows 发布流水线（签名、版本号、自动构建 EXE）。
+1. 阶段 C：`src/services/cleanup.ts` 契约接到 Rust 命令——隔离区/回收站、恢复与撤销、操作日志、保护规则、路径与权限二次校验、部分失败与占用处理；先在临时测试目录完成创建→隔离→恢复→校验，禁止触碰用户真实文件。
+2. 用有效的服务商凭据在真实 Tauri 窗口完成端到端对话验证，并补充流式输出。
+3. 将同类文件聚合问题合并为单次批量请求，减少重复上下文开销。
+4. 引入持久化索引数据库，支持增量扫描与跨会话统计。
+5. 接入 SMART 只读接口，替换磁盘页「尚未接入」项。
+6. 补齐 Windows 发布流水线（签名、版本号、自动构建 EXE）。

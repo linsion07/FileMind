@@ -24,8 +24,8 @@
 | 数据层 | `src/data/mock.ts` | 全部演示数据与类型；唯一数据源 |
 | 数据层 | `src/data/providers.ts` | 服务商预设、协议标签、区域与模型目录元数据（来源 / 更新日期） |
 | 服务层 | `src/services` | `system.ts`：真实只读磁盘契约（卷、目录、扫描）；`ai.ts`：模型列表、连接测试、对话与凭据；`window.ts`：窗口控制；`cleanup.ts`：缓存清理契约（演示）；浏览器下降级 |
-| 状态 | `src/store/ai.ts` | 服务商、模型目录、请求参数、快速/深度分工（persist `filemind.ai`） |
-| 基础设施 | `src/lib`、`src/hooks` | 格式化、className 合并、主题解析、图表配色 |
+| 状态 | `src/store/ai.ts` | 服务商、模型目录、请求参数、快速/深度分工、用量记录、每日额度、模型价格、隐私配置与分析缓存（persist `filemind.ai`，version 2） |
+| 基础设施 | `src/lib`、`src/hooks` | 格式化、className 合并、主题解析、图表配色；`aiPolicy.ts` 为成本控制与隐私纯函数（意图分类、缓存键、脱敏、费用与额度） |
 | 设计系统 | `src/styles/index.css` | CSS 变量令牌、`.panel`、`.fm-menu`、滚动条、动效规则 |
 
 ## 3. 路由
@@ -145,12 +145,33 @@ services/ai.ts ──invoke──► src-tauri/src/ai.rs
 - 种子模型只收录经官方文档核实的 ID；未核实的一律留空并提示刷新，避免编造模型名。
 - 目录来源与更新日期由 `MODEL_CATALOG_SOURCE` / `MODEL_CATALOG_UPDATED_AT` 展示，刷新后覆盖 `modelsSource` / `modelsUpdatedAt`，同时保留手动添加的模型与收藏状态。
 
+### 8.5 成本控制与隐私
+
+```
+用户问题
+  │
+  ├─ classifyLocalIntent（aiPolicy.ts）
+  │     ├─ 容量 / 清理 / 重复 / 大文件 / 查找 → buildLocalAnswer，不调用模型
+  │     └─ 报告 / 未知 → 继续
+  ├─ 未配置 / 浏览器预览 / 额度超限 → 提示 + 本地规则降级
+  ├─ 缓存命中（TTL 30 分钟，最多 60 条）→ 直接返回，记录 0 Token
+  └─ ai_chat（快速或深度模型）→ 记录用量、写入缓存
+```
+
+- **本地优先**：`classifyLocalIntent` 为纯函数，覆盖 `capacity` / `cleanup` / `duplicates` / `large-files` / `search` / `report` / `unknown`；除「生成分析报告」与未知问题外一律本地作答。桌面端容量回答使用真实 `listVolumes`，其余明确标注「演示数据」。
+- **缓存键**：`FNV-1a(问题 + Model ID + 目录范围 + 脱敏状态 + 提示词版本)` → `ai-cache-xxxxxxxx`，避免不同范围或不同提示词版本复用同一答案；缓存存放在 persist 的 `cache` 字段。
+- **用量与费用**：每次调用记录 `providerId`、`modelId`、`role`、来源（cloud / cache）、输入/输出/总 Token、耗时、成本与币种；最多保留 500 条，持久化最近 200 条。价格按每百万 Token 自定义（CNY / USD），未配置显示「未配置」而不猜测。
+- **每日额度**：按本地日期 `YYYY-MM-DD` 统计，默认 50 次/日（0 = 不限额）；超限不发请求，降级为本地规则并提示。
+- **隐私**：默认脱敏 `C:\Users\<用户名>`、自定义用户名与邮箱；只有用户显式添加的目录进入分析范围。「发送预览」展示实际发送的系统提示词与用户问题，不发送历史对话正文与文件正文。
+- **失败路径**：网络错误 / 429 / 5xx 沿用 `ai.rs` 的重试与退避；用户取消与网络错误分开提示；失败消息保留「重试」入口。
+- **降级约束**：AI 服务不可用、未配置密钥或浏览器预览时，文件浏览、扫描与容量统计等本地功能不受影响。
+
 ## 9. 构建与 CI
 
 - Vite 6，端口 1420 固定；`manualChunks` 拆分 echarts 与 react。
 - `npm run build` = `tsc --noEmit && vite build`。
 - GitHub Actions：`verify`（类型检查 → 构建 → 单测）、`rust`（前端构建后 `cargo check`）。
-- `npm run tauri build` 产出 `src-tauri/target/release/filemind.exe` 与 `bundle/nsis/FileMind_0.3.0_x64-setup.exe`。
+- `npm run tauri build` 产出 `src-tauri/target/release/filemind.exe` 与 `bundle/nsis/FileMind_0.4.0_x64-setup.exe`。
 - 版本发布流水线暂未启用。
 
 ## 10. FluidMotion 能力边界与反馈
