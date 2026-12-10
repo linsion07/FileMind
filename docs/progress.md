@@ -148,6 +148,7 @@
 | `cargo check`（V0.3.0 AI 适配层） | 通过（退出码 0） |
 | AI 本地优先 / 缓存 / 额度 / 脱敏（V0.4.0 浏览器验证） | 通过（控制台无错误；真实模型调用待用户凭据验证） |
 | `cargo test --lib cleanup::`（V0.5.0） | 通过（4 tests；仅使用 `%TEMP%\FileMindCleanupTest-*` 临时目录） |
+| release 构建与打包（V0.5.0） | 通过：`filemind.exe` 与 `FileMind_0.5.0_x64-setup.exe`（3.23 MiB，NSIS/x64） |
 | 真实清理界面（V0.5.0） | 待验证（需在真实 Tauri 窗口用临时目录人工走一遍；未使用用户真实文件） |
 
 ## 下一步
