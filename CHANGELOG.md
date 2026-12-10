@@ -2,6 +2,45 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.5.0] - 2026-12-11
+
+### 新增
+
+- 真实清理后端 `src-tauri/src/cleanup.rs`（Rust，唯一执行者）：新增命令 `cleanup_scan` / `cleanup_plan` / `cleanup_execute` / `cleanup_batches` / `cleanup_restore` / `cleanup_purge`。
+- 缓存位置发现：只识别明确的缓存与临时目录（`%TEMP%`、npm / pip / Yarn / pnpm 缓存、Chrome / Edge / Brave / Chromium 的 Cache 系列、Firefox cache2，以及 `LOCALAPPDATA` / `APPDATA` 下深度 3 内的缓存组件），上限 32 个位置，按实际占用排序。
+- 保护规则 `classify()`：仅接受盘符绝对路径且拒绝 `..`；`%SystemRoot%`、`Program Files*`、`ProgramData` 默认拒绝；任意盘的 `$Recycle.Bin` / `System Volume Information` / `Recovery` / `Boot` / `PerfLogs` 拒绝；用户个人目录与 `USERPROFILE` 根拒绝；`.git` / `.svn` / `.hg` 拒绝；敏感文件名（`pagefile.sys`、`Login Data`、`Cookies`、`key4.db` 等）与扩展名（vhd / vhdx / vmdk / qcow2 / vdi、db / sqlite / mdb / accdb、kdbx / pfx / p12 / pem / key）拒绝；最后要求路径必须包含缓存白名单组件才允许清理。
+- 清理前完整预览：`cleanup_plan(roots)` 逐文件返回路径、逻辑大小、受保护原因与截断标记，不移动任何文件。
+- 隔离区：文件默认移动到 `<app_data_dir>/quarantine/<batchId>/files/`，`manifest.json` 同时作为操作日志与恢复清单（记录原始路径、隔离路径、大小、实际占用、移动时间与状态）。
+- 恢复与撤销：`cleanup_restore(batchId)` 按清单还原；原位置已存在则该项失败并保留隔离副本，不做覆盖；隔离路径经 canonicalize 校验必须位于批次目录内。
+- 永久删除：仅 `cleanup_purge(batchId, confirm=true)` 执行，前端必须勾选确认才可触发；未传 `confirm` 时命令直接报错。
+- 区分隔离与释放：报告同时返回 `quarantinedBytes`（可恢复）与 `freedBytes`；隔离操作 `freedBytes` 恒为 0，只有永久删除才计入实际释放。
+- 部分失败与占用处理：只读文件不修改属性、不移动，按权限失败记录；`raw_os_error` 映射为中文原因，失败项保留在原位置并在结果卡片列出。
+- 二次校验：执行时重新枚举并逐文件复检保护规则，避免预览列表截断导致漏检；不跟随重解析点（`FILE_ATTRIBUTE_REPARSE_POINT`）。
+- 进度反馈：事件 `cleanup://progress` 推送批次、已处理/总数、当前路径、已隔离体积与失败数。
+- 前端新增 `src/components/RealCleanup.tsx`：扫描 / 筛选 / 逐项选择（受保护项不可选）/ 清理前预览（统计、前 80 条文件明细、受保护跳过示例、隔离不释放空间提示）/ 执行进度 / 结果卡（批次、已隔离、实际释放、失败清单、日志路径）/ 隔离区面板（恢复全部、永久删除二次确认）。
+- `src/services/cleanup.ts` 新增真实 API 契约与 `onCleanupProgress` 订阅；页面仍不直接调用 `invoke`。
+- 新增 4 个 Rust 单元测试（保护规则白名单、敏感文件拦截、预览→隔离→恢复→永久删除全流程、只读文件失败保留），全部在 `%LOCALAPPDATA%\Temp\FileMindCleanupTest-*` 临时目录执行。
+- 版本升级至 0.5.0。
+
+### 变更
+
+- 缓存清理页改为环境分支：桌面端渲染 `RealCleanup`（真实预览 / 选择 / 隔离 / 恢复），浏览器预览保留演示状态机并继续标注「演示模式」。
+- `AGENTS.md`、`README.md`、`docs/architecture.md`、`docs/security.md`、`docs/progress.md` 同步真实清理边界。
+
+### 安全
+
+- 禁止默认永久删除：清理动作固定为「移入可恢复隔离区」；永久删除需单独勾选确认且不可撤销。
+- 系统目录默认拒绝，仅允许经保护规则验证的缓存子目录；用户个人文档、Git 仓库、项目源码、虚拟机磁盘、数据库与凭据文件一律拒绝。
+- 自动化测试只使用专门创建的临时目录，未以任何用户真实文件作为删除对象。
+- 跨卷移动使用「复制 + 校验大小 + 删除源」，失败时保留源文件。
+
+### 已知限制
+
+- Rust 单元测试已在临时目录通过；真实 Tauri 窗口内的人工端到端验收（扫描 → 预览 → 隔离 → 恢复 → 永久删除）尚未执行，因此不对界面级行为作验收结论。
+- 隔离区位于应用数据目录，不写入 Windows 回收站；恢复依赖 `manifest.json`，若手工删除该文件将无法恢复。
+- 清理粒度是「缓存位置根目录」（逐项选择），不支持在预览中单独勾选某一个文件。
+- 文件删除仍走 `fs::remove_file`，不做扇区级擦除。
+
 ## [0.4.0] - 2026-12-11
 
 ### 新增

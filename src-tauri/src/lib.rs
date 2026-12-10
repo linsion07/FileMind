@@ -1,4 +1,5 @@
 mod ai;
+mod cleanup;
 mod disks;
 mod fs_browse;
 mod scan;
@@ -26,7 +27,13 @@ pub fn run() {
             ai::ai_save_credential,
             ai::ai_load_credential,
             ai::ai_delete_credential,
-            ai::ai_credential_status
+            ai::ai_credential_status,
+            cleanup::cleanup_scan,
+            cleanup::cleanup_plan,
+            cleanup::cleanup_execute,
+            cleanup::cleanup_batches,
+            cleanup::cleanup_restore,
+            cleanup::cleanup_purge
         ])
         .run(tauri::generate_context!())
         .expect("error while running FileMind");

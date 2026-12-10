@@ -42,6 +42,8 @@ import {
   type ScanProgress,
 } from "@/services/cleanup";
 import { toast } from "@/store/app";
+import { RealCleanup } from "@/components/RealCleanup";
+import { isDesktop } from "@/services/system";
 
 type Filter = "all" | RiskLevel;
 type Phase = "idle" | "scanning" | "scanned" | "cleaning" | "result";
@@ -55,7 +57,7 @@ const filters: { value: Filter; label: string }[] = [
 
 const disk = devices[0];
 
-export default function Cache() {
+function DemoCache() {
   const [phase, setPhase] = useState<Phase>("idle");
   const [items, setItems] = useState<CacheItem[]>([]);
   const [scan, setScan] = useState<ScanProgress>({ scanned: 0, total: 0, reclaimableGB: 0 });
@@ -626,4 +628,8 @@ function SummaryCell({
       <div className="mt-0.5 text-[10.5px] text-ink-3">{note}</div>
     </Panel>
   );
+}
+
+export default function Cache() {
+  return isDesktop ? <RealCleanup /> : <DemoCache />;
 }

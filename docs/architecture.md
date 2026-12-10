@@ -23,7 +23,7 @@
 | 动效 | `src/motion` | Motion Tokens、动画适配层、React hooks、FLIP 布局过渡、数字动画 |
 | 数据层 | `src/data/mock.ts` | 全部演示数据与类型；唯一数据源 |
 | 数据层 | `src/data/providers.ts` | 服务商预设、协议标签、区域与模型目录元数据（来源 / 更新日期） |
-| 服务层 | `src/services` | `system.ts`：真实只读磁盘契约（卷、目录、扫描）；`ai.ts`：模型列表、连接测试、对话与凭据；`window.ts`：窗口控制；`cleanup.ts`：缓存清理契约（演示）；浏览器下降级 |
+| 服务层 | `src/services` | `system.ts`：真实只读磁盘契约（卷、目录、扫描）；`ai.ts`：模型列表、连接测试、对话与凭据；`window.ts`：窗口控制；`cleanup.ts`：清理契约（桌面端真实命令 + 浏览器演示）；浏览器下降级 |
 | 状态 | `src/store/ai.ts` | 服务商、模型目录、请求参数、快速/深度分工、用量记录、每日额度、模型价格、隐私配置与分析缓存（persist `filemind.ai`，version 2） |
 | 基础设施 | `src/lib`、`src/hooks` | 格式化、className 合并、主题解析、图表配色；`aiPolicy.ts` 为成本控制与隐私纯函数（意图分类、缓存键、脱敏、费用与额度） |
 | 设计系统 | `src/styles/index.css` | CSS 变量令牌、`.panel`、`.fm-menu`、滚动条、动效规则 |
@@ -43,14 +43,18 @@ services/system.ts ──invoke──► Rust 命令（list_volumes / list_direc
         ▲                              │
         └── scan://progress / scan://done 事件
 
+services/cleanup.ts ──invoke──► cleanup.rs（cleanup_scan / plan / execute / restore / purge）
+        ▲                              │
+        └── cleanup://progress 事件 ────┘
+
 演示路径（浏览器端 / 未接入模块）：
 mock.ts ──► pages ──► components/ui
                 │
                 └──► useAppStore（跨页状态：导航、主题、侧栏、Toast）
 ```
 
-- 真实数据与演示数据在界面分别标注：容量、目录浏览、扫描结果来自真实磁盘；热力图、变化、分类、清理、AI 建议仍是静态快照。
-- 用户操作（删除、清理、归档、提问）只更新本地状态并弹出 Toast，不触达真实系统。
+- 真实数据与演示数据在界面分别标注：容量、目录浏览、扫描结果来自真实磁盘；缓存清理在桌面端为真实隔离链路，浏览器端仍为演示状态机并标注「演示模式」；热力图、变化、分类、AI 建议仍是静态快照。
+- 未接入真实命令的交互（分类、重复文件整理、归档）只更新本地状态并弹出 Toast，不触达真实系统。
 - `isDesktop`（检测 `__TAURI_INTERNALS__`）决定走真实服务还是演示数据；同一页面不得混用两者而不标注。
 - 切换主题写入 `filemind.app`（Zustand persist），`index.html` 内联脚本读取 `filemind.theme` 以避免首屏闪烁。
 
@@ -86,13 +90,15 @@ mock.ts ──► pages ──► components/ui
 - `src-tauri/tauri.conf.json`：`decorations: false`、窗口尺寸与底色、`bundle.icon`、NSIS 打包目标。
 - `capabilities/default.json`：`core:default` + 窗口最小化/最大化/关闭/拖拽权限 + `dialog:default`（目录选择）。
 - 前端通过 `isDesktop`（检测 `__TAURI_INTERNALS__`）判断运行环境；浏览器预览时窗口与磁盘操作降级。
-- 命令清单（磁盘类全部只读）：
+- 命令清单（磁盘类默认只读，写命令仅清理隔离链路）：
   - `list_volumes`：Windows API 枚举卷（盘符、文件系统、容量、可移动/网络类型）。
   - `list_directory(path)`：只读取一层目录元数据；`symlink_metadata` 不跟随链接，重解析点仅标记不进入。
   - `start_scan(root)` / `set_scan_paused(taskId, paused)` / `cancel_scan(taskId)`：递归扫描，事件 `scan://progress`、`scan://done`，支持暂停、取消、错误上限与最大文件列表。
+  - `cleanup_scan()` / `cleanup_plan(roots)`：发现缓存位置、逐文件预览（不移动文件）。
+  - `cleanup_execute(roots)` / `cleanup_batches()` / `cleanup_restore(batchId)` / `cleanup_purge(batchId, confirm)`：隔离、批次列表、恢复与永久删除；永久删除必须 `confirm=true`。
   - AI 命令见第 8 节（网络调用，不触碰本地文件）。
 - 体积统一按 1024³ 换算；`VolumeInfo.id` 形如 `C:`，`mount` 形如 `C:\`。
-- 不提供删除、移动、重命名、清理等写操作命令。
+- `src-tauri/src/cleanup.rs` 是唯一可写文件的模块，写入范围限于隔离区与缓存白名单内文件；保护规则（系统目录、个人目录、Git、数据库、虚拟机磁盘、凭据文件）在预览与执行两处各校验一次。
 
 ## 8. AI 适配层
 
@@ -171,7 +177,7 @@ services/ai.ts ──invoke──► src-tauri/src/ai.rs
 - Vite 6，端口 1420 固定；`manualChunks` 拆分 echarts 与 react。
 - `npm run build` = `tsc --noEmit && vite build`。
 - GitHub Actions：`verify`（类型检查 → 构建 → 单测）、`rust`（前端构建后 `cargo check`）。
-- `npm run tauri build` 产出 `src-tauri/target/release/filemind.exe` 与 `bundle/nsis/FileMind_0.4.0_x64-setup.exe`。
+- `npm run tauri build` 产出 `src-tauri/target/release/filemind.exe` 与 `bundle/nsis/FileMind_0.5.0_x64-setup.exe`。
 - 版本发布流水线暂未启用。
 
 ## 10. FluidMotion 能力边界与反馈
@@ -187,9 +193,12 @@ services/ai.ts ──invoke──► src-tauri/src/ai.rs
 - **环境限制**：ESM-only；非活动 `document` 下动画不可用。
 - **未在真实 Tauri / WebView2 窗口实测**：性能数据仅来自 Chromium，不能作为桌面端结论。
 
-## 11. 缓存清理服务契约
+## 11. 清理服务契约
 
-- `src/services/cleanup.ts` 定义 `ScanProgress`、`ScanResult`、`CleanupReport` 等类型，并提供演示实现：扫描逐条枚举 `cacheItems`，清理逐项返回 `ok/error`。
-- 页面只依赖该契约，不直接读取 mock 数组；正式版由 Rust 命令按同一契约返回真实结果。
-- 演示项可通过 `CacheItem.demoBlocked` 模拟文件占用失败，用于展示「部分成功」与失败详情。
-- 真实扫描已通过 `services/system.ts` 接入（见第 7 节）；清理写操作尚未接入，页面明确标注。
+- `src/services/cleanup.ts` 定义两套契约：
+  - 演示：`ScanProgress`、`ScanResult`、`CleanupReport`，浏览器端逐条枚举 `cacheItems` 并模拟部分失败。
+  - 真实：`CleanupCandidate`、`CleanupPlan` / `PlanRoot` / `PlanFile` / `PlanProtected`、`CleanupReport`（`quarantinedBytes` / `freedBytes`）、`CleanupBatch`、`RestoreReport`、`PurgeReport`，对应 Rust 命令与 `cleanup://progress` 事件。
+- 执行单元是「缓存位置根目录」：预览按文件展开（最多列出前 80 条并标记截断），执行时重新枚举并二次复检保护规则。
+- 隔离区 `<app_data_dir>/quarantine/<batchId>/files/` + `manifest.json`（操作日志兼恢复清单）；恢复时原位置已存在则该项失败并保留副本。
+- 隔离操作不改变磁盘可用空间，`freedBytes` 恒为 0；只有 `cleanup_purge(confirm=true)` 才统计实际释放。
+- 浏览器端 `Cache.tsx` 保留演示状态机并标注「演示模式」；桌面端渲染 `RealCleanup.tsx`，页面不直接调用 `invoke`。

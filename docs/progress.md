@@ -1,6 +1,6 @@
 # 开发进度
 
-> 最后更新：2026-12-11 · v0.4.0
+> 最后更新：2026-12-11 · v0.5.0
 > 每次完成功能/修复后更新本文件，并与代码一起提交。
 
 ## 仓库
@@ -32,9 +32,23 @@
 | P13 | Tauri 真实只读磁盘能力（卷、目录、扫描） | 已完成 |
 | P14 | 大模型 Provider Adapter、成本控制与隐私 | 阶段 A / B 已完成（阶段 C 属于 P16） |
 | P15 | Windows EXE 打包与发布 | 已完成（NSIS EXE 已产出并验证） |
-| P16 | Rust 真实清理与安全机制 | 未开始 |
+| P16 | Rust 真实清理与安全机制 | 已完成（临时目录测试通过；真实窗口人工验收待执行） |
 
 ## 近期完成（倒序）
+
+### 2026-12-11 · V0.5.0 真实清理与安全机制（阶段 C）
+
+- 新增 `src-tauri/src/cleanup.rs`：`classify()` 保护规则、`discover_candidates()` 缓存发现、`cleanup_plan_inner()` 逐文件预览、`execute_roots_core()` 隔离移动、`restore_batch_core()` 恢复、`purge_batch_core()` 永久删除、`list_batches()` 批次列表；命令 `cleanup_scan` / `cleanup_plan` / `cleanup_execute` / `cleanup_batches` / `cleanup_restore` / `cleanup_purge` 已在 `lib.rs` 注册。
+- 保护范围落地：系统目录（`%SystemRoot%`、`Program Files*`、`ProgramData`）、任意盘的回收站 / 卷信息 / Recovery / Boot / PerfLogs、用户个人目录与 `USERPROFILE` 根、`.git` / `.svn` / `.hg`、敏感文件名与扩展名（虚拟机磁盘、数据库、密钥证书）全部默认拒绝；只有路径包含缓存白名单组件（cache、temp、npm-cache、_cacache 等）才允许清理。
+- 安全执行链：执行前重新枚举 + 逐文件复检保护规则（不信任前端传入列表）、拒绝含 `..` 的路径、`symlink_metadata` 不跟随重解析点、只读文件不改属性直接记失败、跨卷用「复制 + 校验大小 + 删除源」。
+- 隔离与恢复：文件移入 `<app_data_dir>/quarantine/<batchId>/files/`，`manifest.json` 为操作日志兼恢复清单；恢复时原位置已存在则失败并保留副本；永久删除需 `confirm=true`，前端另设勾选确认。
+- 结果区分 `quarantinedBytes`（可恢复）与 `freedBytes`（隔离恒为 0，仅永久删除计入），界面同时展示并说明「隔离不等于释放空间」。
+- 事件 `cleanup://progress` 推送处理进度；新增 `src/components/RealCleanup.tsx` 承载扫描、逐项选择、预览、进度、结果、隔离区恢复与永久删除确认；`src/pages/Cache.tsx` 改为桌面端真实 / 浏览器演示分支。
+- 新增 4 个 Rust 单元测试：`guard_allows_only_cache_directories`、`guard_blocks_sensitive_files`、`plan_execute_restore_and_purge_roundtrip`、`readonly_file_is_reported_and_kept`，测试目录固定为 `%LOCALAPPDATA%\Temp\FileMindCleanupTest-*`。
+
+**验证**：`npm run typecheck` 通过；`npm run test -- --run` 通过（3 文件 34 tests）；`npm run build` 通过；`cargo test --lib cleanup::` 通过（4 passed）；版本号统一升至 0.5.0。
+
+**未验证**：真实 Tauri 窗口内的人工端到端操作（在临时目录中走一遍扫描 → 预览 → 隔离 → 恢复 → 永久删除）尚未执行，文档不宣称界面级验收通过；未使用任何用户真实文件作为测试对象。
 
 ### 2026-12-11 · V0.4.0 AI 成本控制与隐私（阶段 B）
 
@@ -133,12 +147,15 @@
 | 真实磁盘只读性 | 通过（未跟随重解析点；无写操作命令） |
 | `cargo check`（V0.3.0 AI 适配层） | 通过（退出码 0） |
 | AI 本地优先 / 缓存 / 额度 / 脱敏（V0.4.0 浏览器验证） | 通过（控制台无错误；真实模型调用待用户凭据验证） |
+| `cargo test --lib cleanup::`（V0.5.0） | 通过（4 tests；仅使用 `%TEMP%\FileMindCleanupTest-*` 临时目录） |
+| 真实清理界面（V0.5.0） | 待验证（需在真实 Tauri 窗口用临时目录人工走一遍；未使用用户真实文件） |
 
 ## 下一步
 
-1. 阶段 C：`src/services/cleanup.ts` 契约接到 Rust 命令——隔离区/回收站、恢复与撤销、操作日志、保护规则、路径与权限二次校验、部分失败与占用处理；先在临时测试目录完成创建→隔离→恢复→校验，禁止触碰用户真实文件。
-2. 用有效的服务商凭据在真实 Tauri 窗口完成端到端对话验证，并补充流式输出。
-3. 将同类文件聚合问题合并为单次批量请求，减少重复上下文开销。
-4. 引入持久化索引数据库，支持增量扫描与跨会话统计。
-5. 接入 SMART 只读接口，替换磁盘页「尚未接入」项。
-6. 补齐 Windows 发布流水线（签名、版本号、自动构建 EXE）。
+1. 在真实 Tauri 窗口内，用 `%TEMP%\FileMindCleanupTest` 下的自建文件完成一次人工验收：扫描 → 预览 → 隔离 → 恢复 → 永久删除，确认进度、日志与失败提示；禁止触碰用户真实文件。
+2. 支持预览中逐文件取消勾选（当前粒度为缓存位置根目录），并补充隔离区容量上限与自动清理策略。
+3. 用有效的服务商凭据在真实 Tauri 窗口完成端到端对话验证，并补充流式输出。
+4. 将同类文件聚合问题合并为单次批量请求，减少重复上下文开销。
+5. 引入持久化索引数据库，支持增量扫描与跨会话统计。
+6. 接入 SMART 只读接口，替换磁盘页「尚未接入」项。
+7. 补齐 Windows 发布流水线（签名、版本号、自动构建 EXE）。

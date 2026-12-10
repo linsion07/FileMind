@@ -7,7 +7,7 @@
 ## 1. 项目定位
 
 - 产品：**FileMind** — Windows 桌面端 AI 文件与存储管理应用。
-- 现阶段（V0.4.0）：**真实只读磁盘能力 + 可扩展 AI Provider Adapter + 本地优先成本控制 + 演示业务数据**。已接入 Tauri 后端的卷枚举、单层目录浏览、目录扫描，以及多协议模型列表 / 连接测试 / 对话命令；AI 助手页已接入真实对话，并提供本地规则优先判定、分析缓存、Token 与费用统计、每日额度、脱敏与发送预览。磁盘操作全部只读，不提供真实删除/移动/清理命令；清理与分类仍为演示。
+- 现阶段（V0.5.0）：**真实只读磁盘能力 + 真实清理隔离链路 + 可扩展 AI Provider Adapter + 本地优先成本控制 + 演示业务数据**。已接入 Tauri 后端的卷枚举、单层目录浏览、目录扫描，以及多协议模型列表 / 连接测试 / 对话命令；AI 助手页已接入真实对话，并提供本地规则优先判定、分析缓存、Token 与费用统计、每日额度、脱敏与发送预览。缓存清理由 Rust 后端执行：预览 → 逐项选择 → 移入可恢复隔离区 → 恢复 / 永久删除（需确认）；除隔离链路外的磁盘操作只读，分类与重复文件整理仍为演示。
 - 真实能力必须在真实 Tauri 窗口验证后才能宣称可用；未接入的模块必须在界面标注「尚未接入」，禁止用 mock 冒充真实。
 - 设计语言：Minimal SaaS Dashboard + macOS 桌面应用质感；暖灰背景、1px 细边框、克制用色、高信息密度。
 - 视觉基准：MailPulse / Vitaly / Fulcrum / Tessera 四张参考图提取的布局比例与信息密度（不照搬其内容与配色）。
@@ -35,6 +35,10 @@
 - **禁止使用原生 `<select>` / `<input type="date">` 等默认外观控件**，选择器一律使用 `CustomSelect`。
 - 演示数据只允许写在 `src/data/mock.ts`；页面不得内置业务假数据。新增数据结构时同步更新类型导出。
 - 真实磁盘能力统一走 `src/services/system.ts`（`listVolumes` / `listDirectory` / `startScan` / `setScanPaused` / `cancelScan`）与 `src-tauri` 命令；页面不得直接调用 Tauri `invoke`。
+- 清理能力统一走 `src/services/cleanup.ts`（`cleanupScan` / `cleanupPlan` / `cleanupExecute` / `cleanupBatches` / `cleanupRestore` / `cleanupPurge` / `onCleanupProgress`），执行者只能是 `src-tauri/src/cleanup.rs`。前端不得自行拼接删除路径逻辑，也不得绕过预览直接调用执行命令。
+- `src-tauri/src/cleanup.rs` 的保护规则（`classify`）是唯一准入判断：系统目录、Program Files、ProgramData、回收站 / 卷信息 / Recovery / Boot / PerfLogs、用户个人目录、`.git` / `.svn` / `.hg`、虚拟机磁盘、数据库、密钥与浏览器凭据文件默认拒绝，仅允许包含缓存白名单组件的路径。新增清理位置必须走白名单，禁止放宽为「任意目录」。
+- 清理默认移入 `<app_data_dir>/quarantine/<batchId>/` 隔离区，`manifest.json` 是操作日志与恢复清单，字段变更需保持向后可恢复；永久删除必须由用户显式确认（`confirm=true`），不得作为默认行为或批量默认选项。
+- 报告必须区分 `quarantinedBytes`（可恢复）与 `freedBytes`（实际释放），隔离操作不得计入释放空间；新增统计字段时保持该语义。
 - AI 能力统一走 `src/services/ai.ts`（`listModels` / `testConnection` / `chat` / `cancelChat` / 凭据读写），页面不得直接调用 `invoke`。
 - **禁止在前端硬编码固定模型清单或模型 ID 假设**：服务商预设与已知模型写在 `src/data/providers.ts`，模型以 Models API 动态发现为主，手动 Model ID 作为兜底；新增服务商需补充 `PROVIDER_PRESETS` 与协议映射。
 - **API Key 只允许经 `ai_save_credential` 存入 Windows 凭据管理器**；前端状态仅保留 `hasCredential` 布尔值，禁止写入 localStorage、配置导出、日志或 Toast。
@@ -92,10 +96,12 @@ chore(ci): 增加类型检查与构建流水线
 
 ## 5. 安全边界
 
-- 默认演示模式不得调用真实文件系统删除、磁盘清理或云上传。
+- 默认演示模式不得调用真实磁盘清理或云上传；浏览器预览下清理页必须保持演示并标注「演示模式」。
 - 大模型请求必须由用户显式配置服务商并触发（连接测试 / 刷新模型 / 对话），不得在后台静默发起；AI 不可用时本地文件管理功能必须保持正常。
 - 密钥一律存 Windows 凭据管理器（`keyring`，条目 `FileMind / ai:<providerId>`），禁止明文进配置、日志、Git 或导出文件；默认不上传文件正文，后续接入内容分析前必须提供预览与目录范围控制。
-- 真实磁盘命令必须保持只读：卷枚举、单层目录读取、扫描元数据；扫描与浏览不得跟随符号链接/目录联接点。
+- 真实磁盘命令默认只读：卷枚举、单层目录读取、扫描元数据；扫描与浏览不得跟随符号链接/目录联接点。
+- 写操作仅限清理隔离链路（`cleanup_execute` / `cleanup_restore` / `cleanup_purge`），且必须保持：预览先行、保护规则二次校验、默认隔离不删除、永久删除需显式确认、操作日志可恢复。
+- 清理相关的自动化测试只能在 `%LOCALAPPDATA%\Temp\FileMindCleanupTest-*` 这类专门创建的临时目录中执行，**禁止使用用户真实文件作为删除测试对象**；测试结束必须清理临时目录。
 - Tauri 权限保持最小化（见 `src-tauri/capabilities/default.json`），新增权限需说明必要性。
 - 若引入环境变量，使用 `.env.local`（已被 `.gitignore` 忽略）；凭据不通过环境变量下发。
 
@@ -110,7 +116,8 @@ chore(ci): 增加类型检查与构建流水线
 ## 7. 当前已知限制
 
 - 本机已具备 Rust 1.100.1 + VS 2022 Build Tools + WebView2，`npm run tauri dev` 可运行并完成真实窗口验证；CI 仍只执行 `cargo check`。
-- 真实能力清单：卷枚举、单层目录浏览、目录扫描（进度/暂停/取消/错误跳过）；AI 模型列表、连接测试、对话与取消、凭据读写（OpenAI / OpenAI Compatible / Anthropic / Gemini / Ollama）；AI 助手本地优先判定、缓存、用量与额度。清理、SMART、索引数据库、真实清理尚未完成。
+- 真实能力清单：卷枚举、单层目录浏览、目录扫描（进度/暂停/取消/错误跳过）；AI 模型列表、连接测试、对话与取消、凭据读写（OpenAI / OpenAI Compatible / Anthropic / Gemini / Ollama）；AI 助手本地优先判定、缓存、用量与额度；缓存位置扫描、清理预览、隔离、恢复与永久删除（Rust）。SMART、索引数据库、分类与重复文件整理尚未接入。
+- 清理界面尚未在真实 Tauri 窗口完成人工端到端验收（Rust 单测已在临时目录通过），文档不得据此宣称界面级验收通过；隔离区位于应用数据目录而非 Windows 回收站，删除隔离副本前需保留 `manifest.json`。
 - AI 真实对话尚未用有效凭据在 Tauri 窗口完成端到端验证；不支持流式输出，对话为单轮且不发送历史正文；同类问题聚合目前只在前端分组展示，未合并为批量请求。
 - `reqwest` 必须保持 `default-features = false` + `native-tls`（默认 rustls 需要 NASM，本机不可用）；`cargo` 未在 PATH，需使用 `$env:USERPROFILE\.cargo\bin\cargo.exe`。
 - 模型名称与 Model ID 只写经官方文档核实的条目，其余依赖 Models API；目录来源与更新日期见 `src/data/providers.ts`。
