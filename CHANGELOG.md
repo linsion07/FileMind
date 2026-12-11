@@ -4,6 +4,14 @@
 
 ## [未发布] - V0.6.0 开发中
 
+### 变更（阶段八：动效核查、性能实测与 EXE 构建）
+
+- 版本号统一升到 `0.6.0`（`package.json`、`package-lock.json`、`src-tauri/Cargo.toml`、`src-tauri/tauri.conf.json`、`src/lib/appInfo.ts`）。
+- 动效核查：页面过渡使用 `motionDuration.normal = 200 ms`（AGENTS 要求 180–250 ms），导航与悬停使用 `--motion-fast`（120–180 ms）；`reducedMotion` 在引擎层短路位移 / 淡入，CSS 侧保留 `prefers-reduced-motion` 与 `data-reduced-motion` 兜底；`src/motion/tokens.test.ts` 4 项断言通过。浏览器运行时实测页面容器 opacity 逐帧单调上升，无白闪、无错误遮罩、控制台无 error / warning。
+- 性能实测：新增 3 个 `#[ignore]` 性能测试（目录分析 / 索引建立与查询 / 重复文件指纹），只在 `%LOCALAPPDATA%\Temp\FileMind*Test-perf-*` 临时目录生成数据并在测后删除；release 档案本机结果：3000 文件分析 161.9 ms（≈18,530 文件/秒）、3000 文件建索引 151.9 ms + 查询 0.61 ms/次、120 MiB 指纹 163.1 ms（≈735.6 MiB/s）。
+- 发布构建：`npm run tauri build` 成功，release 编译 49.65 s，产出 `FileMind_0.6.0_x64-setup.exe`（NSIS/x64，4.04 MiB）与 `filemind.exe`；前端主包 566.05 kB（gzip 165.93 kB）、ECharts 507.71 kB（gzip 170.37 kB）。
+- 未完成（已在 `docs/progress.md` 标注）：真实 Tauri 窗口的帧级性能与动效流畅度未测；安装包「安装 → 启动 → 卸载」未人工验收；EXE 未签名。
+
 ### 新增（阶段七-B：清理预览逐文件勾选与隔离区容量）
 
 - `cleanup.rs` 的 `execute_roots_core` 增加 `include` 白名单参数：只有用户在预览中显式勾选的路径才会被移动，未勾选文件计入 `skippedFiles` 并保留在原位置；执行时仍逐项复检保护规则与重解析点，保持「预览先行、默认隔离、不永久删除」。

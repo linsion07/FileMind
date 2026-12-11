@@ -509,4 +509,39 @@ mod tests {
 
         fs::remove_dir_all(&root).ok();
     }
+
+    /// 性能实测（默认忽略，手动执行）：`cargo test --lib -- --ignored measure_duplicates`
+    ///
+    /// 在 `%LOCALAPPDATA%\Temp\FileMindDuplicatesTest-perf-*` 生成 40 组 × 3 份 1 MiB 文件，
+    /// 实测本机 SHA-256 内容指纹吞吐；结束后删除临时目录。
+    #[test]
+    #[ignore = "性能实测，手动执行"]
+    fn measure_duplicate_hashing_throughput() {
+        let root = test_root("perf");
+        let base: Vec<u8> = (0..(1024 * 1024)).map(|index| (index % 251) as u8).collect();
+        for group in 0..40u8 {
+            let mut payload = base.clone();
+            payload[0] = group;
+            for copy in 0..3 {
+                write_file(&root.join(format!("g{group:02}-{copy}.bin")), &payload);
+            }
+        }
+
+        let started = std::time::Instant::now();
+        let report = analyze_duplicates(&root, "perf", 1024 * 1024, &ScanControl::new(), |_| {});
+        let elapsed = started.elapsed();
+        let seconds = elapsed.as_secs_f64();
+        println!(
+            "duplicates perf: groups={} hashed_files={} hashed_bytes={} elapsed={:.1}ms throughput={:.1}MiB/s",
+            report.group_count,
+            report.hashed_files,
+            report.hashed_bytes,
+            seconds * 1000.0,
+            report.hashed_bytes as f64 / (1024.0 * 1024.0) / seconds,
+        );
+        assert_eq!(report.group_count, 40);
+        assert_eq!(report.duplicate_count, 80);
+
+        fs::remove_dir_all(&root).ok();
+    }
 }

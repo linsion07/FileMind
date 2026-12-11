@@ -1923,4 +1923,66 @@ mod tests {
         drop(conn);
         fs::remove_dir_all(&base).ok();
     }
+
+    /// 性能实测（默认忽略，手动执行）：`cargo test --lib -- --ignored measure_index`
+    ///
+    /// 在 `%LOCALAPPDATA%\Temp\FileMindIndexTest-perf-*` 生成 3000 个 64 B 文件，
+    /// 实测本机 SQLite 索引建立与关键词查询耗时；结束后删除临时目录。
+    #[test]
+    #[ignore = "性能实测，手动执行"]
+    fn measure_index_throughput() {
+        let base = temp_root("perf");
+        let root = base.join("data");
+        let files: usize = 3000;
+        for index in 0..files {
+            let dir = root
+                .join(format!("dir-{:02}", index % 40))
+                .join(format!("sub-{}", index % 7));
+            write_file(&dir.join(format!("file-{index:05}.txt")), 64);
+        }
+
+        let db = base.join("index").join("fluidsearch.db");
+        let mut conn = open_database(&db).unwrap();
+        let root_text = root.to_string_lossy().into_owned();
+
+        let started = std::time::Instant::now();
+        let (indexed_files, indexed_dirs, errors, cancelled) = index_root(
+            &mut conn,
+            &root,
+            &root_text,
+            "perf",
+            &ScanControl::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+        let elapsed = started.elapsed();
+        let ms = elapsed.as_secs_f64() * 1000.0;
+        println!(
+            "index perf: files={} dirs={} errors={} cancelled={} elapsed={:.1}ms per_file={:.3}ms",
+            indexed_files,
+            indexed_dirs,
+            errors.len(),
+            cancelled,
+            ms,
+            ms / indexed_files.max(1) as f64,
+        );
+
+        let started = std::time::Instant::now();
+        let mut hits = 0u64;
+        for _ in 0..20 {
+            hits = search_impl(&conn, "file-01", 50, &SearchFilters::default()).total;
+        }
+        let query_elapsed = started.elapsed();
+        let query_ms = query_elapsed.as_secs_f64() * 1000.0;
+        println!(
+            "search perf: 20 queries elapsed={:.1}ms per_query={:.2}ms hits={}",
+            query_ms,
+            query_ms / 20.0,
+            hits,
+        );
+        assert_eq!(indexed_files as usize, files);
+
+        drop(conn);
+        fs::remove_dir_all(&base).ok();
+    }
 }

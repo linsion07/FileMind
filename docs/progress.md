@@ -1,6 +1,6 @@
 # 开发进度
 
-> 最后更新：2026-12-11 · v0.6.0（阶段七-B 已完成，阶段八待开始）
+> 最后更新：2026-12-11 · v0.6.0（阶段八已完成：动效核查、性能实测与 0.6.0 EXE 构建）
 > 每次完成功能/修复后更新本文件，并与代码一起提交。
 
 ## 仓库
@@ -41,8 +41,22 @@
 | P22 | V0.6.0 阶段六：Alt+Space 浮窗与自然语言搜索 | 已完成（Rust 全局热键 + 独立浮窗，结构化检索 + 本地规则解析 + 显式触发的 AI 解析；typecheck / test / build / cargo test 通过；真实窗口热键验收待执行） |
 | P23 | V0.6.0 阶段七-A：真实重复文件识别 | 已完成（体积预筛 + SHA-256 内容指纹、可暂停/取消、只读展示、副本移入隔离区；cargo test 17 passed / 前端 45 passed；真实窗口界面待验收） |
 | P24 | V0.6.0 阶段七-B：清理预览逐文件勾选与隔离区容量 | 已完成（预览逐文件勾选 + include 白名单执行、隔离区 20 GiB 上限与占用展示；cargo test 18 passed / 前端 45 passed；真实窗口界面待验收） |
+| P25 | V0.6.0 阶段八：动效核查、性能实测与 EXE 构建 | 已完成（动效令牌与 reduced-motion 核查 + 浏览器运行时采样、3 项 release 性能实测、NSIS EXE 0.6.0 产出 4.04 MiB；真实窗口帧级性能与安装包运行待人工验收） |
 
 ## 近期完成（倒序）
+
+### 2026-12-11 · V0.6.0 阶段八：动效核查、性能实测与 EXE 构建
+
+- 版本号统一升到 `0.6.0`：`package.json`、`package-lock.json`、`src-tauri/Cargo.toml`、`src-tauri/tauri.conf.json`、`src/lib/appInfo.ts`。
+- 动效核查（代码 + 浏览器运行时）：页面切换走 `@fluid-motion/core` 的 page preset（`motionDuration.normal = 200 ms`，落在 AGENTS 要求的 180–250 ms），导航项与悬停走 `--motion-fast`（120–180 ms）；`reducedMotion`（system / on / off）在引擎层短路位移与淡入，CSS 侧另有 `prefers-reduced-motion` 与 `data-reduced-motion` 兜底，`src/motion/tokens.test.ts` 4 项断言全部通过。浏览器实测：概览 ↔ 缓存清理往返切换时页面容器 opacity 逐帧 0 → 0.14 → 0.31 → … → 1 单调上升，无白闪、无 `vite-error-overlay`、控制台无 error / warning。
+- 性能实测（真实运行，非估算）：新增 3 个 `#[ignore]` 性能测试，全部只在 `%LOCALAPPDATA%\Temp\FileMind*Test-perf-*` 临时目录生成文件并在结束后删除。release 档案本机结果：
+  - 目录分析 `analysis perf`：3000 个文件 / 31 个目录 → 161.9 ms（≈18,530 文件/秒，0.054 ms/文件）。
+  - 索引建立 `index perf`：3000 个文件 / 321 个目录 → 151.9 ms（0.051 ms/文件）；关键词查询 20 次 12.2 ms（≈0.61 ms/次，limit 50，命中 1000 条）。
+  - 重复文件 `duplicates perf`：120 MiB 内容指纹 → 163.1 ms（≈735.6 MiB/s，40 组 × 3 份）。
+  - 同一套测试在 debug 档案下为 1621.6 ms / 1423.8 ms / 9243.4 ms（13.0 MiB/s），仅用于说明「性能必须用 release 验收」，不作为发布数据。
+- 构建产物：`npm run tauri build` 成功，前端 2253 个模块 6.04 s 构建，release 编译 49.65 s，产出 `src-tauri/target/release/filemind.exe` 与 `src-tauri/target/release/bundle/nsis/FileMind_0.6.0_x64-setup.exe`（4.04 MiB）；前端主包 566.05 kB（gzip 165.93 kB）、ECharts 507.71 kB（gzip 170.37 kB）。
+- 验证：`npm run typecheck` 通过；`npm run test` 45 passed；`npm run build` 通过；`cargo test --lib` 18 passed + 3 ignored；浏览器预览运行时核查 PASS。
+- 明确未完成（不美化）：帧级性能（FPS / 首屏耗时）与动效流畅度未在真实 Tauri 窗口测量，现有数字只覆盖 Rust 后端与浏览器预览；安装包尚未完成「安装 → 启动 → 卸载」人工验收；EXE 未做代码签名。
 
 ### 2026-12-11 · V0.6.0 阶段七-B：清理预览逐文件勾选与隔离区容量
 
@@ -278,6 +292,9 @@
 | `cargo test --lib`（V0.6.0 阶段七-B） | 通过（18 tests；新增 `include_filter_moves_only_selected_files`，仅在临时目录创建文件） |
 | `npm run test` / `npm run build`（V0.6.0 阶段七-B） | 通过（45 tests；构建成功） |
 | 清理预览逐文件勾选与隔离区容量（V0.6.0 阶段七-B） | 待验证（需在真实 Tauri 窗口勾选部分文件执行隔离，确认未勾选文件仍在原位置，并核对隔离区占用 / 上限显示） |
+| 动效运行时核查（V0.6.0 阶段八，浏览器预览） | 通过：页面容器 opacity 逐帧单调上升，无白闪、无错误遮罩、控制台无 error / warning；真实窗口帧级数据未测 |
+| 性能实测（V0.6.0 阶段八，release） | 通过：目录分析 3000 文件 161.9 ms、索引 3000 文件 151.9 ms + 查询 0.61 ms/次、重复文件指纹 735.6 MiB/s（临时目录，测后删除） |
+| release 构建与打包（V0.6.0） | 通过：`filemind.exe` 与 `FileMind_0.6.0_x64-setup.exe`（4.04 MiB，NSIS/x64）；安装 / 启动 / 卸载未人工验收 |
 | 全局搜索真实窗口（V0.6.0 阶段四） | 通过：全盘索引 1,414,583 文件 / 232,794 目录 / 896 MB / 枚举 1,369,107 ms；`report` 2543 项 2149 ms；`AGENTS.md` 164 项 836 ms 并命中 `E:\新项目`；「在资源管理器中定位」已打开 `E:\新项目`；取消索引后按钮与统计如实回退（索引不完整 408,369 文件） |
 | 全局搜索重启后读取统计（V0.6.0 阶段四） | 通过：13:57 重建库（1,415,148 文件 / 232,897 目录 / 898 MB / 631,952 ms）重启后先显示「读取索引状态…」，约 8 秒后显示「索引可用」与上述真实统计；旧库无 `meta` 计数时走 `COUNT(*)` 回退 |
 | release 构建与打包（V0.5.0） | 通过：`filemind.exe` 与 `FileMind_0.5.0_x64-setup.exe`（3.23 MiB，NSIS/x64） |
@@ -293,5 +310,5 @@
 5. 将同类文件聚合问题合并为单次批量请求，减少重复上下文开销。
 6. 接入 USN（`FSCTL_ENUM_USN_DATA`）/ MFT 快路径，替代 `directory-walk` 全盘重建（当前 1.4M 行约 898 MB、完整重建约 23 分钟），并优化 `search_files` 的 `LIKE` 扫描。
 7. 接入 SMART 只读接口，替换磁盘页「尚未接入」项。
-8. 阶段八：真实动效核查（导航 / 页面过渡 / 数据过渡 + `prefers-reduced-motion`）、性能实测（不得虚构数据）、`npm run tauri build` 产出 EXE 并在打包后窗口复验。
-9. 补齐 Windows 发布流水线（签名、版本号、自动构建 EXE）。
+8. 在真实 Tauri 窗口（含安装后的 0.6.0 包）复验动效流畅度与首屏耗时，补齐帧级性能数据。
+9. 补齐 Windows 发布流水线（代码签名、版本号、自动构建 EXE）。

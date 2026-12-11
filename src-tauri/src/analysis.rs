@@ -564,4 +564,35 @@ mod tests {
 
         fs::remove_dir_all(&root).ok();
     }
+
+    /// 性能实测（默认忽略，手动执行）：`cargo test --lib -- --ignored measure_analysis`
+    ///
+    /// 在 `%LOCALAPPDATA%\Temp\FileMindAnalysisTest-perf-*` 下生成 3000 个 128 B 文件，
+    /// 实测本机目录分析的遍历吞吐；结束后删除临时目录。文档中的数字必须来自该测试输出。
+    #[test]
+    #[ignore = "性能实测，手动执行"]
+    fn measure_analysis_throughput() {
+        let root = temp_root("perf");
+        let files: usize = 3000;
+        for index in 0..files {
+            let dir = root.join(format!("dir-{:02}", index % 30));
+            write_file(&dir.join(format!("file-{index:05}.bin")), 128);
+        }
+
+        let started = std::time::Instant::now();
+        let result = analyze_tree(&root, "perf", &ScanControl::new(), |_| {});
+        let elapsed = started.elapsed();
+        let ms = elapsed.as_secs_f64() * 1000.0;
+        println!(
+            "analysis perf: files={} dirs={} elapsed={:.1}ms per_file={:.3}ms files_per_sec={:.0}",
+            result.file_count,
+            result.dir_count,
+            ms,
+            ms / result.file_count.max(1) as f64,
+            result.file_count as f64 / elapsed.as_secs_f64(),
+        );
+        assert_eq!(result.file_count as usize, files);
+
+        fs::remove_dir_all(&root).ok();
+    }
 }
