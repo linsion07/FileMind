@@ -1,6 +1,6 @@
 # 开发进度
 
-> 最后更新：2026-12-11 · v0.6.0（阶段四已完成，阶段五待开始）
+> 最后更新：2026-12-11 · v0.6.0（阶段五已完成，阶段六待开始）
 > 每次完成功能/修复后更新本文件，并与代码一起提交。
 
 ## 仓库
@@ -37,8 +37,26 @@
 | P18 | V0.6.0 阶段二：真实设备、文件浏览与容量统计 | 已完成（真实窗口：设备列表与真实目录已验证；写操作待人工点击验收） |
 | P19 | V0.6.0 阶段三：真实空间分析与文件分类 | 已完成（Rust 聚合 + 硬链接去重；typecheck / test / build / cargo test 通过；界面待真实窗口验收） |
 | P20 | V0.6.0 阶段四：FluidSearch 持久化索引与真实搜索 | 已完成（SQLite 索引 + 真实窗口：建索引 / 检索 / 定位 / 取消均已验证） |
+| P21 | V0.6.0 阶段五：实时增量索引 | 已完成（`ReadDirectoryChangesW` 递归监听 + 去重合并增量写库；真实运行中创建 / 改名 / 追加 / 删除均已验证；USN/MFT 快路径仍未接入） |
 
 ## 近期完成（倒序）
+
+### 2026-12-11 · V0.6.0 阶段五：实时增量索引
+
+- `src-tauri/src/search_index.rs` 新增增量监听：每个索引根目录一个 `ReadDirectoryChangesW` 递归监听线程（`FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED`，缓冲区 256 KB），以 `CreateEventW` + `WaitForSingleObject` 做 500ms 切片等待，每轮检查停止标志，退出时 `CancelIo` + `CloseHandle`；`start_watch` 用 `std::panic::catch_unwind` 包裹监听循环，panic 时写入 `last_error` 而非静默退出。
+- 新增 `IndexWatchRegistry`（`add_entry` / `stop_all` / `roots` / `record_changes` / `changed_count` / `last_event_ms` / `set_error` / `error` / `status`）与 `IndexWatchStatus`（`active` / `roots` / `changes` / `last_event_ms` / `last_error`），由 `lib.rs` 以 `.manage()` 注册；应用启动时 `autostart_watch(&handle, &registry)` 对有索引数据的根目录自动开启监听。
+- 新增命令 `index_watch_start` / `index_watch_stop` / `index_watch_status`，事件 `index://changed`（节流 400ms，未推送的计数不丢）；前端 `src/services/search.ts` 新增 `indexWatchStatus` / `indexWatchStart` / `indexWatchStop` / `onIndexChanged`，`src/store/search.ts` 新增 `watch` / `refreshWatch` 并在收到事件时刷新统计。
+- 新增 `apply_changes` 增量写库：`Added` / `RenamedNew` 只 `upsert_row` 并就目录 `upsert_subtree`，`Modified` 只 `upsert_row`，`Removed` / `RenamedOld` 走 `remove_rows` 前缀删除子树；每一步同步修正 `meta` 中的 `files_count` / `dirs_count`，因此监听期间统计不需要 `COUNT(*)` 全表扫描。
+- 新增两条关键性能 / 正确性保护：
+  - `is_database_file` 过滤索引库自身（`fluidsearch.db` / `-wal` / `-shm`）：否则每批增量写库都会产生新的文件事件，形成自激反馈环并挤掉真实变更。
+  - `remove_rows` 改用 `prefix_bounds` 的主键范围查询（`path >= lower AND path < upper`）替代带 `ESCAPE` 的 `LIKE`：实测 `EXPLAIN QUERY PLAN` 由全表扫描（1.6M 行约 317 ms/次）变为 `idx` 范围命中（约 6.6 ms/次）。
+  - `Modified` 不再对目录调用 `upsert_subtree`：临时目录（约 32k 行）被整体重走约 11 秒，会阻塞监听线程并丢事件。
+- 监听线程内按路径去重合并：`queued: HashMap<path, NotifyAction>`，等待时长取「500ms 切片 / 400ms 事件节流 / 250ms 合并窗口」三者最小值；`queued.len() >= 2000` 或窗口到期才 `apply_changes`，把整卷事件流（实测约 300 批/s 量级）的写放大压在可接受范围。
+- 前端全局搜索页新增实时监听状态行：「实时监听中 · 已增量更新 N 次」/「实时监听未启动」+ 「开启实时监听」按钮 + 最近变更时间；监听异常时显示「监听错误：…」（`lastError`）。
+- 真实运行验证（进程内探针，只读查询 SQLite，未使用 UI）：在 `%LOCALAPPDATA%\Temp\FileMindWatchTest-*` 内创建文件后库内立即出现（`('watch-probe.txt', 34, 0)`），重命名后旧路径消失、新路径出现（`('watch-probe-renamed.txt', 34, 0)`），追加内容后大小更新（`44`），删除后查询返回 `None`，新建目录入库为 `('FileMindWatchTest-…', 0, 1)`，删除目录后 `files_count` / `dirs_count` 同步回退（`1415521` / `232982`）。
+- 验证：`cargo build` 无警告；`cargo test --lib` 14 passed（新增 `prefix_bounds_only_covers_children`、`database_files_are_ignored_by_watch`、`apply_changes_tracks_create_modify_remove`，临时目录为 `%LOCALAPPDATA%\Temp\FileMindIndexTest-*`，结束后删除）；`npm run typecheck`、`npm run test`（34 tests）、`npm run build` 通过。
+- 明确未接入（不美化）：USN（`FSCTL_ENUM_USN_DATA`）/ MFT 快路径仍未接入，索引统计中的 `method` 仍为 `directory-walk`，全盘完整重建仍需约 23 分钟、库约 898 MB；界面与文档均不宣称使用 USN。
+- 已知遗留：`search_files` 仍为 `LIKE` 匹配（1.6M 行约 300 ms/次），属后续性能优化项；监听为进程内线程，应用退出后期间的变更不会被补偿（重启后需重建索引或等待再次变更）。
 
 ### 2026-12-11 · V0.6.0 阶段四：FluidSearch 持久化索引与真实搜索
 
@@ -209,6 +227,9 @@
 | `cargo test --lib cleanup::`（V0.5.0） | 通过（4 tests；仅使用 `%TEMP%\FileMindCleanupTest-*` 临时目录） |
 | `cargo test --lib`（V0.6.0 阶段三） | 通过（10 tests；含硬链接去重与分类聚合，目录为 `%TEMP%\FileMindAnalysisTest-*`） |
 | `cargo test --lib`（V0.6.0 阶段四） | 通过（11 tests；新增索引幂等 / 精确 / 前缀 / 包含 / 目录命中 / `%` 非通配符，目录为 `%TEMP%\FileMindIndexTest-*`） |
+| `cargo build`（V0.6.0 阶段五） | 通过，无警告 |
+| `cargo test --lib`（V0.6.0 阶段五） | 通过（14 tests；新增前缀范围、索引库自过滤、增量写库三例，目录为 `%LOCALAPPDATA%\Temp\FileMindIndexTest-*`） |
+| 实时增量索引真实运行（V0.6.0 阶段五） | 通过：探针在临时目录创建 / 重命名 / 追加 / 删除后，索引库记录与 `files_count` / `dirs_count` 均同步正确（探针只读查询 SQLite，未占用 UI） |
 | 全局搜索真实窗口（V0.6.0 阶段四） | 通过：全盘索引 1,414,583 文件 / 232,794 目录 / 896 MB / 枚举 1,369,107 ms；`report` 2543 项 2149 ms；`AGENTS.md` 164 项 836 ms 并命中 `E:\新项目`；「在资源管理器中定位」已打开 `E:\新项目`；取消索引后按钮与统计如实回退（索引不完整 408,369 文件） |
 | 全局搜索重启后读取统计（V0.6.0 阶段四） | 通过：13:57 重建库（1,415,148 文件 / 232,897 目录 / 898 MB / 631,952 ms）重启后先显示「读取索引状态…」，约 8 秒后显示「索引可用」与上述真实统计；旧库无 `meta` 计数时走 `COUNT(*)` 回退 |
 | release 构建与打包（V0.5.0） | 通过：`filemind.exe` 与 `FileMind_0.5.0_x64-setup.exe`（3.23 MiB，NSIS/x64） |
@@ -221,6 +242,6 @@
 2. 支持预览中逐文件取消勾选（当前粒度为缓存位置根目录），并补充隔离区容量上限与自动清理策略。
 3. 用有效的服务商凭据在真实 Tauri 窗口完成端到端对话验证，并补充流式输出。
 4. 将同类文件聚合问题合并为单次批量请求，减少重复上下文开销。
-5. 阶段五：接入 USN（`FSCTL_ENUM_USN_DATA`）/ MFT 快路径与 `ReadDirectoryChangesW` 增量索引，替代 `directory-walk` 的全盘重建（当前 1.4M 行约 896 MB、完整重建约 23 分钟）。
+5. 阶段六起：接入 USN（`FSCTL_ENUM_USN_DATA`）/ MFT 快路径，替代 `directory-walk` 全盘重建（当前 1.4M 行约 898 MB、完整重建约 23 分钟），并优化 `search_files` 的全表 `LIKE` 扫描。
 6. 接入 SMART 只读接口，替换磁盘页「尚未接入」项。
 7. 补齐 Windows 发布流水线（签名、版本号、自动构建 EXE）。

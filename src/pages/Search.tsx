@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import {
+  Activity,
   Database,
   ExternalLink,
   FolderSearch,
@@ -20,12 +21,13 @@ import { formatBytes } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { isDesktop, openPath, revealPath } from "@/services/system";
 import type { SearchHit } from "@/services/search";
+import { indexWatchStart } from "@/services/search";
 import { useDeviceStore } from "@/store/devices";
 import { useSearchStore } from "@/store/search";
 import { toast } from "@/store/app";
 
 const methodLabels: Record<string, string> = {
-  "directory-walk": "目录遍历（USN 增量索引尚未接入）",
+  "directory-walk": "目录遍历（全量重建；后续变更由实时监听增量写入）",
 };
 
 const extensionKinds: Record<string, FileKind> = {
@@ -70,6 +72,7 @@ function DesktopSearch() {
   const refreshVolumes = useDeviceStore((state) => state.refresh);
   const stats = useSearchStore((state) => state.stats);
   const statsLoading = useSearchStore((state) => state.statsLoading);
+  const watch = useSearchStore((state) => state.watch);
   const building = useSearchStore((state) => state.building);
   const progress = useSearchStore((state) => state.progress);
   const buildResult = useSearchStore((state) => state.buildResult);
@@ -79,14 +82,16 @@ function DesktopSearch() {
   const error = useSearchStore((state) => state.error);
   const setQuery = useSearchStore((state) => state.setQuery);
   const refreshStats = useSearchStore((state) => state.refreshStats);
+  const refreshWatch = useSearchStore((state) => state.refreshWatch);
   const build = useSearchStore((state) => state.build);
   const cancel = useSearchStore((state) => state.cancel);
   const run = useSearchStore((state) => state.run);
 
   useEffect(() => {
     void refreshStats();
+    void refreshWatch();
     void refreshVolumes();
-  }, [refreshStats, refreshVolumes]);
+  }, [refreshStats, refreshWatch, refreshVolumes]);
 
   const targets = volumes
     .filter((volume) => volume.ready && volume.totalBytes > 0 && volume.kind !== "cdrom")
@@ -96,6 +101,15 @@ function DesktopSearch() {
 
   const handleBuild = () => {
     void build(targets);
+  };
+
+  const handleStartWatch = async () => {
+    try {
+      await indexWatchStart(stats?.roots);
+      await refreshWatch();
+    } catch (reason) {
+      toast("无法开启实时监听", reason instanceof Error ? reason.message : String(reason), "danger");
+    }
   };
 
   const handleOpen = async (hit: SearchHit) => {
@@ -235,6 +249,27 @@ function DesktopSearch() {
               枚举方式：{methodLabels[stats.method] ?? stats.method}
             </span>
             <span>索引范围：{stats.roots.join(" · ") || "未知"}</span>
+            <span className="flex items-center gap-1">
+              <Activity className="size-3" />
+              {watch?.active
+                ? `实时监听中 · 已增量更新 ${watch.changes} 次`
+                : "实时监听未启动"}
+            </span>
+            {watch?.active && watch.lastEventMs ? (
+              <span>最近变更：{formattedTime(watch.lastEventMs)}</span>
+            ) : null}
+            {watch?.lastError ? (
+              <span className="text-warning">监听错误：{watch.lastError}</span>
+            ) : null}
+            {stats.ready && !watch?.active ? (
+              <button
+                type="button"
+                className="underline decoration-dotted underline-offset-2 hover:text-ink-2"
+                onClick={() => void handleStartWatch()}
+              >
+                开启实时监听
+              </button>
+            ) : null}
           </div>
         ) : null}
       </Panel>

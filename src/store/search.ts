@@ -3,12 +3,15 @@ import {
   indexBuild,
   indexCancel,
   indexStats,
+  indexWatchStatus,
+  onIndexChanged,
   onIndexDone,
   onIndexProgress,
   searchFiles,
   type IndexBuildResult,
   type IndexProgress,
   type IndexStats,
+  type IndexWatchStatus,
   type SearchResponse,
 } from "@/services/search";
 import { isDesktop } from "@/services/system";
@@ -16,6 +19,7 @@ import { isDesktop } from "@/services/system";
 interface SearchState {
   stats: IndexStats | null;
   statsLoading: boolean;
+  watch: IndexWatchStatus | null;
   building: boolean;
   taskId: string | null;
   progress: IndexProgress | null;
@@ -26,12 +30,23 @@ interface SearchState {
   error: string | null;
   setQuery: (query: string) => void;
   refreshStats: () => Promise<void>;
+  refreshWatch: () => Promise<void>;
   build: (roots: string[]) => Promise<void>;
   cancel: () => Promise<void>;
   run: (query?: string) => Promise<void>;
 }
 
 let listeners: Promise<void> | null = null;
+let statsTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** 增量变更可能连续成批到达：合并 1.2s 内的刷新，避免频繁读库。 */
+function scheduleStatsRefresh() {
+  if (statsTimer) clearTimeout(statsTimer);
+  statsTimer = setTimeout(() => {
+    statsTimer = null;
+    void useSearchStore.getState().refreshStats();
+  }, 1200);
+}
 
 function ensureListeners() {
   if (!isDesktop || listeners) return listeners ?? Promise.resolve();
@@ -52,6 +67,20 @@ function ensureListeners() {
         error: value.errors.length > 0 ? value.errors[0] : null,
       });
       void useSearchStore.getState().refreshStats();
+      // 后端在 done 事件之后才启动增量监听，延后一轮再读状态
+      setTimeout(() => void useSearchStore.getState().refreshWatch(), 400);
+    });
+    await onIndexChanged((value) => {
+      useSearchStore.setState((state) => ({
+        watch: {
+          active: true,
+          roots: value.roots,
+          changes: value.changes,
+          lastEventMs: value.lastEventMs,
+          lastError: state.watch?.lastError ?? null,
+        },
+      }));
+      scheduleStatsRefresh();
     });
   })();
   return listeners;
@@ -64,6 +93,7 @@ function messageOf(reason: unknown): string {
 export const useSearchStore = create<SearchState>((set, get) => ({
   stats: null,
   statsLoading: false,
+  watch: null,
   building: false,
   taskId: null,
   progress: null,
@@ -83,6 +113,16 @@ export const useSearchStore = create<SearchState>((set, get) => ({
       set({ stats, statsLoading: false });
     } catch (reason) {
       set({ statsLoading: false, error: messageOf(reason) });
+    }
+  },
+
+  refreshWatch: async () => {
+    if (!isDesktop) return;
+    try {
+      const watch = await indexWatchStatus();
+      set({ watch });
+    } catch {
+      set({ watch: null });
     }
   },
 

@@ -59,6 +59,39 @@ export interface SearchResponse {
   hits: SearchHit[];
 }
 
+export interface IndexWatchStatus {
+  active: boolean;
+  roots: string[];
+  changes: number;
+  lastEventMs: number;
+  lastError: string | null;
+}
+
+export interface IndexChangeEvent {
+  roots: string[];
+  changes: number;
+  lastEventMs: number;
+  files: number;
+  dirs: number;
+}
+
+export async function indexWatchStatus(): Promise<IndexWatchStatus> {
+  return invoke<IndexWatchStatus>("index_watch_status");
+}
+
+/** 恢复增量监听；不传 roots 时使用索引库中记录的根目录。 */
+export async function indexWatchStart(roots?: string[]): Promise<IndexWatchStatus> {
+  return invoke<IndexWatchStatus>("index_watch_start", { roots });
+}
+
+export async function indexWatchStop(): Promise<IndexWatchStatus> {
+  return invoke<IndexWatchStatus>("index_watch_stop");
+}
+
+export function onIndexChanged(handler: (event: IndexChangeEvent) => void): Promise<UnlistenFn> {
+  return listen<IndexChangeEvent>("index://changed", (event) => handler(event.payload));
+}
+
 export async function indexStats(): Promise<IndexStats> {
   return invoke<IndexStats>("index_stats");
 }

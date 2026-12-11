@@ -4,6 +4,24 @@
 
 ## [未发布] - V0.6.0 开发中
 
+### 新增（阶段五：实时增量索引）
+
+- `src-tauri/src/search_index.rs` 新增索引根目录的实时监听：每个根目录一个 `ReadDirectoryChangesW` 递归监听线程（`FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED`，256 KB 缓冲区），`CreateEventW` + `WaitForSingleObject` 500ms 切片等待以便及时响应停止，退出时 `CancelIo` + `CloseHandle`；监听循环用 `catch_unwind` 包裹，panic 时记录到 `last_error`。
+- 新增 `IndexWatchRegistry` 与 `IndexWatchStatus`（`active` / `roots` / `changes` / `lastEventMs` / `lastError`），应用启动时对已有索引的根目录自动开启监听。
+- 新增命令 `index_watch_start` / `index_watch_stop` / `index_watch_status` 与事件 `index://changed`（节流 400ms），前端经 `src/services/search.ts` 调用，不直接 `invoke`。
+- 新增 `apply_changes` 增量写库：新增 / 重命名写入单行（目录再补子树），修改只更新单行，删除按主键前缀删除子树，并同步修正 `meta` 中的 `files_count` / `dirs_count`。
+- 前端全局搜索页新增实时监听状态：「实时监听中 · 已增量更新 N 次」/「实时监听未开启」+ 开启按钮、最近变更时间、监听错误提示。
+- 新增 3 个 Rust 单测：`prefix_bounds_only_covers_children`、`database_files_are_ignored_by_watch`、`apply_changes_tracks_create_modify_remove`（临时目录 `%LOCALAPPDATA%\Temp\FileMindIndexTest-*`，结束后删除）。
+
+### 变更（阶段五）
+
+- `remove_rows` 改为按主键范围查询（`path >= lower AND path < upper`）删除子树：原实现使用带 `ESCAPE` 的 `LIKE` 导致全表扫描（1.6M 行约 317 ms/次），改后命中索引约 6.6 ms/次。
+- 监听线程内按路径去重合并（250ms 窗口、单次上限 2000 条），把整卷事件流的写放大压到可接受范围。
+- 目录 `MODIFIED` 事件不再重走整棵子树（原实现会在大目录上阻塞监听线程十余秒），只更新目录自身行。
+- 过滤索引库自身文件（`fluidsearch.db` / `-wal` / `-shm`），避免增量写库产生新事件形成自激反馈环。
+- 真实运行验证：临时目录内创建 / 重命名 / 追加 / 删除文件与目录后，索引库记录与 `meta` 计数均同步正确（探针只读查询 SQLite，未占用 UI）。
+- 未接入说明：USN（`FSCTL_ENUM_USN_DATA`）/ MFT 快路径仍未实现，索引统计的枚举方式继续如实标注 `directory-walk`，不宣称使用 MFT。
+
 ### 新增（阶段四：FluidSearch 持久化索引与真实搜索）
 
 - 新增 `src-tauri/src/search_index.rs`：基于 `rusqlite`（bundled SQLite）的持久化文件名索引，库文件位于 `app_data_dir()/fluidsearch.db`，开启 `journal_mode=WAL`；表 `files(path 主键, name, name_lower, ext, size, allocated, created_ms, modified_ms, is_dir, volume, parent, root)` 与 `meta(key, value)`，并对 `name_lower`、`root` 建索引。

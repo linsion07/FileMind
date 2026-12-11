@@ -7,8 +7,11 @@ mod fs_browse;
 mod scan;
 mod search_index;
 
+use tauri::Manager;
+
 use ai::AiRegistry;
 use scan::ScanRegistry;
+use search_index::IndexWatchRegistry;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -16,6 +19,14 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(ScanRegistry::default())
         .manage(AiRegistry::default())
+        .manage(IndexWatchRegistry::default())
+        .setup(|app| {
+            // 索引已存在时在后台恢复增量监听；读取统计较慢，不能阻塞窗口创建
+            let handle = app.handle().clone();
+            let registry = app.state::<IndexWatchRegistry>().inner().clone();
+            std::thread::spawn(move || search_index::autostart_watch(&handle, &registry));
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             disks::list_volumes,
             fs_browse::list_directory,
@@ -48,7 +59,10 @@ pub fn run() {
             search_index::index_build,
             search_index::index_cancel,
             search_index::index_stats,
-            search_index::search_files
+            search_index::search_files,
+            search_index::index_watch_start,
+            search_index::index_watch_stop,
+            search_index::index_watch_status
         ])
         .run(tauri::generate_context!())
         .expect("error while running FileMind");
