@@ -176,10 +176,17 @@ export default function Space() {
       tooltip: {
         ...chartTooltip(colors.dark),
         formatter: (params: unknown) => {
-          const node = params as { name?: string; data?: TreemapNode };
-          const data = node.data;
-          if (!data) return "";
-          return `${node.name ?? ""}<br/>${data.sizeText} · ${data.countText}`;
+          const entry = (Array.isArray(params) ? params[0] : params) as
+            | { name?: string; value?: number; data?: Partial<TreemapNode> }
+            | undefined;
+          const data = entry?.data;
+          const name = entry?.name || data?.name || data?.path;
+          if (!name) return "";
+          const bytes = Number(data?.value ?? entry?.value ?? 0);
+          const size = data?.sizeText ?? (bytes > 0 ? formatBytes(bytes) : "");
+          if (!size) return name;
+          const count = data?.countText;
+          return count ? `${name}<br/>${size} · ${count}` : `${name}<br/>${size}`;
         },
       },
       series: [
