@@ -29,6 +29,25 @@ export const fileKindMeta: Record<FileKind, { icon: LucideIcon; color: string; l
   app: { icon: AppWindow, color: "#71717A", label: "应用" },
 };
 
+const extensionKinds: Record<string, FileKind> = {
+  txt: "doc", md: "doc", pdf: "doc", doc: "doc", docx: "doc", rtf: "doc",
+  xls: "sheet", xlsx: "sheet", csv: "sheet",
+  ppt: "slide", pptx: "slide",
+  png: "image", jpg: "image", jpeg: "image", gif: "image", webp: "image", svg: "image",
+  mp4: "video", mov: "video", avi: "video", mkv: "video", webm: "video",
+  mp3: "audio", wav: "audio", flac: "audio", aac: "audio", m4a: "audio",
+  zip: "archive", rar: "archive", "7z": "archive", tar: "archive", gz: "archive",
+  ts: "code", tsx: "code", js: "code", jsx: "code", json: "code", html: "code", css: "code",
+  psd: "design", ai: "design", sketch: "design", fig: "design",
+  exe: "app", msi: "app", dll: "app",
+};
+
+/** 扩展名 → 展示用文件大类；未知扩展名按文档处理 */
+export function kindOfExtension(ext: string, isDir = false): FileKind {
+  if (isDir) return "folder";
+  return extensionKinds[ext.toLowerCase()] ?? "doc";
+}
+
 export function FileGlyph({
   kind,
   size = 28,

@@ -4,12 +4,14 @@ mod cleanup;
 mod disks;
 mod fileops;
 mod fs_browse;
+mod quicklaunch;
 mod scan;
 mod search_index;
 
 use tauri::Manager;
 
 use ai::AiRegistry;
+use quicklaunch::QuickState;
 use scan::ScanRegistry;
 use search_index::IndexWatchRegistry;
 
@@ -20,11 +22,14 @@ pub fn run() {
         .manage(ScanRegistry::default())
         .manage(AiRegistry::default())
         .manage(IndexWatchRegistry::default())
+        .manage(QuickState::default())
         .setup(|app| {
             // 索引已存在时在后台恢复增量监听；读取统计较慢，不能阻塞窗口创建
             let handle = app.handle().clone();
             let registry = app.state::<IndexWatchRegistry>().inner().clone();
             std::thread::spawn(move || search_index::autostart_watch(&handle, &registry));
+            // 浮窗与 Alt+Space 热键：窗口先隐藏创建，热键线程独立注册
+            quicklaunch::setup(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -62,7 +67,9 @@ pub fn run() {
             search_index::search_files,
             search_index::index_watch_start,
             search_index::index_watch_stop,
-            search_index::index_watch_status
+            search_index::index_watch_status,
+            quicklaunch::quick_hide,
+            quicklaunch::quick_status
         ])
         .run(tauri::generate_context!())
         .expect("error while running FileMind");

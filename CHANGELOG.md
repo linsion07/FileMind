@@ -4,6 +4,21 @@
 
 ## [未发布] - V0.6.0 开发中
 
+### 新增（阶段六：Alt+Space 浮窗与自然语言搜索）
+
+- 新增 `src-tauri/src/quicklaunch.rs`：`RegisterHotKey(null, id, MOD_ALT | MOD_NOREPEAT, VK_SPACE)` 注册全局热键，专用线程 `GetMessageW` 消息循环处理 `WM_HOTKEY`，退出时 `UnregisterHotKey`；`QuickState` 记录注册结果，`QuickStatus { hotkey, registered, error }` 供界面如实展示失败原因（热键被其他程序占用时不静默）。
+- 浮窗为独立第二窗口（label `quick`，`index.html?window=quick`）：760×420、无边框、不可缩放、置顶、不占任务栏、启动时隐藏创建以消除首次唤起延迟；`CloseRequested` 转为隐藏、`Focused(false)` 自动隐藏；显示时 `emit_to("quick", "quick://show", ())` 通知前端重置状态。新增命令 `quick_hide` / `quick_status`，`capabilities/default.json` 的 `windows` 增加 `"quick"`。
+- `search_files` 新增可选 `filters`（`SearchFilters`：扩展名 / 类型大类 / 最小最大体积 / 修改时间区间 / 仅文件夹 / 仅文件 / 根目录 / 排序），动态拼装 WHERE、ORDER BY 与 LIMIT，参数走 `params_from_iter` 绑定；`filters` 缺省时与旧版纯关键词检索行为一致，空关键词且无条件时返回空结果而非全表返回。
+- 新增 `src/lib/nlQuery.ts` 本地解析器（纯函数）：支持体积（`大于 100MB`、`500MB 以内`）、时间（今天 / 昨天 / 本周 / 上月 / 最近 N 天 / 中文数字）、扩展名（`.pdf` 与 `pdf 文件` 两种写法）、类型大类、仅文件夹 / 仅文件与排序偏好，剩余文本作为关键词；`describePlan` 生成界面条件描述，`parseAiFilters` 严格校验 AI 返回 JSON 并对缺失字段回退本地结果。
+- 新增 `src/pages/QuickLauncher.tsx` 浮窗界面：输入即搜（150ms 防抖 + `requestToken` 丢弃过期响应），↑↓ 选择、Enter 打开、Ctrl+Enter 资源管理器定位、Esc 隐藏；「AI 解析」仅在用户显式点击时请求快速模型（Key / 每日额度 / 脱敏校验，只发送检索语句不含路径，并记录 token 用量与费用），未配置模型时明确回退本地规则结果。
+- 新增 `src/services/search.ts` 的 `SearchFilters` 类型与 `quickStatus` / `quickHide` / `onQuickShow`；`src/store/search.ts` 记录 `lastQuery` 并传递结构化条件；`src/pages/Search.tsx` 展示解析出的条件徽标与 Alt+Space 提示；`kindOfExtension` 迁入 `src/components/fileIcons.tsx` 复用。
+- 新增 `src/lib/nlQuery.test.ts`（11 个用例，固定时间基准 2026-12-11 15:30）：覆盖纯关键词、口令前缀剥离、类型 + 体积下限、相对天数 + 后缀体积上限、中文数字、固定区间、点号扩展名、`pdf 文件` 写法、仅文件夹 / 排序、条件与关键词并存、无法识别内容保持原样。
+- 新增 Rust 单测 `filters_restrict_by_kind_size_and_time`：验证类型 / 体积 / 修改时间 / 仅目录与关键词的组合筛选，以及空条件不返回全表。
+
+### 修复（阶段六）
+
+- 条件被取走后残留的虚词会污染关键词：`大于 100MB 的图片` 曾得到关键词 `的`、`最近一个月 大于 2GB 的备份` 曾得到 `的备份`、`最近的 pdf 文件` 曾得到 `最近的`。现在解析器会剥离条件连接词、单独成词的虚词与「最近的」这类无法定位区间的修饰；同时把「最近 7 天内」的「内 / 以内 / 之内 / 以来」并入时间表达式，不再残留 `内`。
+
 ### 新增（阶段五：实时增量索引）
 
 - `src-tauri/src/search_index.rs` 新增索引根目录的实时监听：每个根目录一个 `ReadDirectoryChangesW` 递归监听线程（`FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED`，256 KB 缓冲区），`CreateEventW` + `WaitForSingleObject` 500ms 切片等待以便及时响应停止，退出时 `CancelIo` + `CloseHandle`；监听循环用 `catch_unwind` 包裹，panic 时记录到 `last_error`。

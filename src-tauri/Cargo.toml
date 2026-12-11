@@ -18,7 +18,7 @@ tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-winapi = { version = "0.3", features = ["fileapi", "winbase", "winnt", "minwindef", "minwinbase", "handleapi", "ioapiset", "synchapi", "errhandlingapi", "shellapi"] }
+winapi = { version = "0.3", features = ["fileapi", "winbase", "winnt", "minwindef", "minwinbase", "handleapi", "ioapiset", "synchapi", "errhandlingapi", "shellapi", "winuser"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "http2", "charset", "system-proxy", "native-tls"] }
 tokio = { version = "1", features = ["sync", "time", "macros"] }
 keyring = { version = "3", features = ["windows-native"] }

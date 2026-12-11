@@ -1,6 +1,6 @@
 # 开发进度
 
-> 最后更新：2026-12-11 · v0.6.0（阶段五已完成，阶段六待开始）
+> 最后更新：2026-12-11 · v0.6.0（阶段六已完成，阶段七待开始）
 > 每次完成功能/修复后更新本文件，并与代码一起提交。
 
 ## 仓库
@@ -38,8 +38,21 @@
 | P19 | V0.6.0 阶段三：真实空间分析与文件分类 | 已完成（Rust 聚合 + 硬链接去重；typecheck / test / build / cargo test 通过；界面待真实窗口验收） |
 | P20 | V0.6.0 阶段四：FluidSearch 持久化索引与真实搜索 | 已完成（SQLite 索引 + 真实窗口：建索引 / 检索 / 定位 / 取消均已验证） |
 | P21 | V0.6.0 阶段五：实时增量索引 | 已完成（`ReadDirectoryChangesW` 递归监听 + 去重合并增量写库；真实运行中创建 / 改名 / 追加 / 删除均已验证；USN/MFT 快路径仍未接入） |
+| P22 | V0.6.0 阶段六：Alt+Space 浮窗与自然语言搜索 | 已完成（Rust 全局热键 + 独立浮窗，结构化检索 + 本地规则解析 + 显式触发的 AI 解析；typecheck / test / build / cargo test 通过；真实窗口热键验收待执行） |
 
 ## 近期完成（倒序）
+
+### 2026-12-11 · V0.6.0 阶段六：Alt+Space 浮窗与自然语言搜索
+
+- 新增 `src-tauri/src/quicklaunch.rs`：`RegisterHotKey(null, id, MOD_ALT|MOD_NOREPEAT, VK_SPACE)` 注册全局热键，专用线程 `GetMessageW` 消息循环处理 `WM_HOTKEY`（退出时 `UnregisterHotKey`）；`QuickState` 记录 `registered` 与失败原因，`QuickStatus { hotkey, registered, error }` 供界面如实显示。注册失败（被其他程序占用等）不静默，返回错误码文案。
+- 浮窗为独立第二窗口（label `quick`，`index.html?window=quick`），760×420、无边框、不可缩放、置顶、不占任务栏、启动时隐藏创建（避免首次唤起延迟）；`CloseRequested` 转为隐藏、`Focused(false)` 自动隐藏，保证热键随时可再次唤起；显示时 `emit_to("quick", "quick://show", ())` 通知前端重置状态。命令 `quick_hide` / `quick_status`，`capabilities/default.json` 的 `windows` 增加 `"quick"`。
+- `src-tauri/src/search_index.rs` 的 `search_files` 增加可选 `filters`（`SearchFilters`：`extensions` / `kinds` / `minSize` / `maxSize` / `modifiedAfterMs` / `modifiedBeforeMs` / `dirsOnly` / `filesOnly` / `root` / `sort`），动态拼装 WHERE / ORDER BY / LIMIT（参数走 `params_from_iter`，不拼接用户输入）；`filters` 为 `None` 时行为与旧版纯关键词检索一致，空关键词且无条件时返回空结果，不做全表返回。类型大类映射 `KIND_EXTENSIONS`（image / video / audio / document / sheet / slide / archive / code / app）。
+- 新增 `src/lib/nlQuery.ts`（纯函数，无副作用）：本地解析大小（`大于 100MB`、`500MB 以内`）、时间（今天 / 昨天 / 本周 / 上月 / 最近 N 天等）、扩展名（`.pdf` 与 `pdf 文件 / pdf 格式`）、类型大类、仅文件夹 / 仅文件、排序偏好，剩余文本作为关键词；`describePlan` 生成界面条件描述，`parseAiFilters` 严格校验 AI 返回的 JSON 并对缺失字段回退本地结果。
+- 新增 `src/lib/nlQuery.test.ts`（11 个用例，固定时间基准）：覆盖纯关键词、口令前缀剥离、类型 + 大小、相对天数 + 后缀大小、中文数字、固定区间、点号扩展名、`pdf 文件` 写法、仅文件夹 / 排序、条件与关键词并存、无法识别内容保持原样。
+- 新增 `src/pages/QuickLauncher.tsx`：输入即搜（150ms 防抖，`requestToken` 丢弃过期响应），↑↓ 选择、Enter 打开、Ctrl+Enter 在资源管理器定位、Esc 隐藏；空态给出示例问句与「该能力需要先建立索引」提示；「AI 解析」按钮才发起真实模型请求（快速模型 + Key / 额度校验 + 脱敏，只发送检索语句不含路径，记录 token 用量与费用），未配置模型时明确回退本地规则结果。
+- `src/main.tsx` 按 `?window=quick` 分流渲染浮窗，主界面结构不变；`src/services/search.ts` 新增 `quickStatus` / `quickHide` / `onQuickShow` 与 `SearchFilters`；`src/store/search.ts` 记录 `lastQuery` 并传结构化条件；`src/pages/Search.tsx` 显示解析出的条件徽标（类型 / 扩展名 / 大小 / 时间 / 排序）与 Alt+Space 提示，`kindOfExtension` 迁入 `src/components/fileIcons.tsx` 复用。
+- 验证：`npm run typecheck` 通过；`npm run test` 45 passed（新增 11 个 nlQuery 用例）；`npm run build` 通过；`cargo build` 无警告；`cargo test --lib` 15 passed（新增 `filters_restrict_by_kind_size_and_time`）。
+- 明确未接入（不美化）：热键唤起、浮窗检索与 AI 解析尚未在真实 Tauri 窗口人工验收；AI 解析不支持流式输出，仍是单轮请求；索引枚举方式继续如实标注 `directory-walk`，未使用 USN / MFT；浮窗依赖前端同源资源，浏览器预览下热键与浮窗不可用（仅主窗口可用）。
 
 ### 2026-12-11 · V0.6.0 阶段五：实时增量索引
 
@@ -230,6 +243,10 @@
 | `cargo build`（V0.6.0 阶段五） | 通过，无警告 |
 | `cargo test --lib`（V0.6.0 阶段五） | 通过（14 tests；新增前缀范围、索引库自过滤、增量写库三例，目录为 `%LOCALAPPDATA%\Temp\FileMindIndexTest-*`） |
 | 实时增量索引真实运行（V0.6.0 阶段五） | 通过：探针在临时目录创建 / 重命名 / 追加 / 删除后，索引库记录与 `files_count` / `dirs_count` 均同步正确（探针只读查询 SQLite，未占用 UI） |
+| `cargo build`（V0.6.0 阶段六） | 通过，无警告 |
+| `cargo test --lib`（V0.6.0 阶段六） | 通过（15 tests；新增 `filters_restrict_by_kind_size_and_time`） |
+| `npm run test`（V0.6.0 阶段六） | 通过（4 文件 45 tests；新增 11 个 `nlQuery` 用例） |
+| Alt+Space 浮窗（V0.6.0 阶段六） | 待验证（需在真实 Tauri 窗口按热键唤起、检索、Enter 打开、Esc 隐藏；浏览器预览不可用） |
 | 全局搜索真实窗口（V0.6.0 阶段四） | 通过：全盘索引 1,414,583 文件 / 232,794 目录 / 896 MB / 枚举 1,369,107 ms；`report` 2543 项 2149 ms；`AGENTS.md` 164 项 836 ms 并命中 `E:\新项目`；「在资源管理器中定位」已打开 `E:\新项目`；取消索引后按钮与统计如实回退（索引不完整 408,369 文件） |
 | 全局搜索重启后读取统计（V0.6.0 阶段四） | 通过：13:57 重建库（1,415,148 文件 / 232,897 目录 / 898 MB / 631,952 ms）重启后先显示「读取索引状态…」，约 8 秒后显示「索引可用」与上述真实统计；旧库无 `meta` 计数时走 `COUNT(*)` 回退 |
 | release 构建与打包（V0.5.0） | 通过：`filemind.exe` 与 `FileMind_0.5.0_x64-setup.exe`（3.23 MiB，NSIS/x64） |
@@ -238,10 +255,12 @@
 
 ## 下一步
 
-1. 在真实 Tauri 窗口内，用 `%TEMP%\FileMindCleanupTest` 下的自建文件完成一次人工验收：扫描 → 预览 → 隔离 → 恢复 → 永久删除，确认进度、日志与失败提示；禁止触碰用户真实文件。
-2. 支持预览中逐文件取消勾选（当前粒度为缓存位置根目录），并补充隔离区容量上限与自动清理策略。
-3. 用有效的服务商凭据在真实 Tauri 窗口完成端到端对话验证，并补充流式输出。
-4. 将同类文件聚合问题合并为单次批量请求，减少重复上下文开销。
-5. 阶段六起：接入 USN（`FSCTL_ENUM_USN_DATA`）/ MFT 快路径，替代 `directory-walk` 全盘重建（当前 1.4M 行约 898 MB、完整重建约 23 分钟），并优化 `search_files` 的全表 `LIKE` 扫描。
-6. 接入 SMART 只读接口，替换磁盘页「尚未接入」项。
-7. 补齐 Windows 发布流水线（签名、版本号、自动构建 EXE）。
+1. 在真实 Tauri 窗口内验收阶段六：按 Alt+Space 唤起浮窗、输入自然语言检索、Enter 打开 / Ctrl+Enter 定位 / Esc 隐藏，并确认热键被占用时界面如实显示注册失败原因。
+2. 在真实 Tauri 窗口内，用 `%TEMP%\FileMindCleanupTest` 下的自建文件完成一次人工验收：扫描 → 预览 → 隔离 → 恢复 → 永久删除，确认进度、日志与失败提示；禁止触碰用户真实文件。
+3. 支持预览中逐文件取消勾选（当前粒度为缓存位置根目录），并补充隔离区容量上限与自动清理策略。
+4. 用有效的服务商凭据在真实 Tauri 窗口完成端到端对话验证，并补充流式输出。
+5. 将同类文件聚合问题合并为单次批量请求，减少重复上下文开销。
+6. 阶段七：完善缓存清理并接入真实重复文件识别（内容哈希 + 大小预筛，结果只读展示，删除仍走隔离链路）。
+7. 接入 USN（`FSCTL_ENUM_USN_DATA`）/ MFT 快路径，替代 `directory-walk` 全盘重建（当前 1.4M 行约 898 MB、完整重建约 23 分钟），并优化 `search_files` 的 `LIKE` 扫描。
+8. 接入 SMART 只读接口，替换磁盘页「尚未接入」项。
+9. 补齐 Windows 发布流水线（签名、版本号、自动构建 EXE）。

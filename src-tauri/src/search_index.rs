@@ -10,8 +10,9 @@
 //! 递归监听各索引根目录，把新增 / 修改 / 删除 / 重命名增量写回同一个库。
 //! USN/MFT 尚未接入，因此索引统计中的 `method` 仍如实标注，不做「已使用 MFT」的虚假声明。
 
-use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
-use serde::Serialize;
+use rusqlite::types::Value;
+use rusqlite::{params, params_from_iter, Connection, OpenFlags, OptionalExtension};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs;
@@ -152,6 +153,56 @@ pub struct SearchResponse {
     pub indexed: bool,
     pub hits: Vec<SearchHit>,
 }
+
+/// 结构化检索条件：由前端自然语言解析（本地规则或用户显式触发的 AI 解析）得出。
+/// 全部字段可选，缺省时与旧版纯关键词检索完全一致。
+#[derive(Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SearchFilters {
+    /// 扩展名白名单，不带点，大小写不敏感
+    pub extensions: Vec<String>,
+    /// 文件大类：image / video / audio / document / sheet / slide / archive / code / app
+    pub kinds: Vec<String>,
+    pub min_size: Option<u64>,
+    pub max_size: Option<u64>,
+    pub modified_after_ms: Option<u64>,
+    pub modified_before_ms: Option<u64>,
+    pub dirs_only: bool,
+    pub files_only: bool,
+    /// 限定卷根目录，例如 `C:\`
+    pub root: Option<String>,
+    /// size / modified；缺省按名称匹配度
+    pub sort: Option<String>,
+}
+
+/// 大类到扩展名的固定映射；新增大类必须同步前端 `nlQuery.ts` 与 `Search.tsx`。
+const KIND_EXTENSIONS: &[(&str, &[&str])] = &[
+    (
+        "image",
+        &["jpg", "jpeg", "png", "gif", "bmp", "webp", "tif", "tiff", "heic", "svg", "ico", "raw"],
+    ),
+    (
+        "video",
+        &["mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v", "mpg", "mpeg"],
+    ),
+    ("audio", &["mp3", "wav", "flac", "aac", "ogg", "m4a", "wma", "opus"]),
+    (
+        "document",
+        &["pdf", "doc", "docx", "txt", "md", "rtf", "odt", "epub", "log"],
+    ),
+    ("sheet", &["xls", "xlsx", "xlsm", "csv", "ods"]),
+    ("slide", &["ppt", "pptx", "key", "odp"]),
+    ("archive", &["zip", "rar", "7z", "tar", "gz", "bz2", "xz", "iso"]),
+    (
+        "code",
+        &[
+            "rs", "ts", "tsx", "js", "jsx", "py", "java", "c", "cpp", "h", "hpp", "cs", "go", "rb",
+            "php", "kt", "swift", "json", "toml", "yaml", "yml", "html", "css", "scss", "sql",
+            "sh", "ps1",
+        ],
+    ),
+    ("app", &["exe", "msi", "dll", "appx", "msix"]),
+];
 
 struct IndexRow {
     path: String,
@@ -855,12 +906,88 @@ fn index_root(
     Ok((files, dirs, errors, cancelled))
 }
 
-fn search_impl(conn: &Connection, query: &str, limit: u32) -> SearchResponse {
+fn search_impl(conn: &Connection, query: &str, limit: u32, filters: &SearchFilters) -> SearchResponse {
     let started = Instant::now();
     let limit = limit.clamp(1, MAX_LIMIT);
     let trimmed = query.trim();
     let indexed = get_meta(conn, "built_ms").is_some();
-    if trimmed.is_empty() {
+    let keyword = trimmed.to_lowercase();
+    let contains = if keyword.is_empty() {
+        None
+    } else {
+        Some(format!("%{}%", escape_like(&keyword)))
+    };
+    let prefix = if keyword.is_empty() {
+        None
+    } else {
+        Some(format!("{}%", escape_like(&keyword)))
+    };
+
+    let mut conditions: Vec<String> = Vec::new();
+    let mut args: Vec<Value> = Vec::new();
+
+    if let Some(value) = &contains {
+        conditions.push("name_lower LIKE ? ESCAPE '\\'".to_string());
+        args.push(Value::Text(value.clone()));
+    }
+
+    let mut extensions: Vec<String> = filters
+        .extensions
+        .iter()
+        .map(|item| item.trim().trim_start_matches('.').to_ascii_lowercase())
+        .filter(|item| !item.is_empty())
+        .collect();
+    for kind in &filters.kinds {
+        if let Some((_, list)) = KIND_EXTENSIONS
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(kind.trim()))
+        {
+            extensions.extend(list.iter().map(|value| value.to_string()));
+        }
+    }
+    extensions.sort();
+    extensions.dedup();
+    if !extensions.is_empty() {
+        let placeholders = vec!["?"; extensions.len()].join(",");
+        conditions.push(format!("ext IN ({placeholders})"));
+        for value in extensions {
+            args.push(Value::Text(value));
+        }
+    }
+
+    if let Some(value) = filters.min_size {
+        conditions.push("size >= ?".to_string());
+        args.push(Value::Integer(as_i64(value)));
+    }
+    if let Some(value) = filters.max_size {
+        conditions.push("size <= ?".to_string());
+        args.push(Value::Integer(as_i64(value)));
+    }
+    if let Some(value) = filters.modified_after_ms {
+        conditions.push("modified_ms >= ?".to_string());
+        args.push(Value::Integer(as_i64(value)));
+    }
+    if let Some(value) = filters.modified_before_ms {
+        conditions.push("modified_ms < ?".to_string());
+        args.push(Value::Integer(as_i64(value)));
+    }
+    if filters.dirs_only {
+        conditions.push("is_dir = 1".to_string());
+    } else if filters.files_only {
+        conditions.push("is_dir = 0".to_string());
+    }
+    if let Some(root) = filters
+        .root
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        conditions.push("LOWER(root) = LOWER(?)".to_string());
+        args.push(Value::Text(root.to_string()));
+    }
+
+    // 既没有关键词也没有可用条件时不查库，避免把整表当成结果返回
+    if conditions.is_empty() {
         return SearchResponse {
             query: query.to_string(),
             elapsed_ms: started.elapsed().as_millis() as u64,
@@ -871,50 +998,61 @@ fn search_impl(conn: &Connection, query: &str, limit: u32) -> SearchResponse {
         };
     }
 
-    let escaped = escape_like(&trimmed.to_lowercase());
-    let contains = format!("%{escaped}%");
-    let prefix = format!("{escaped}%");
-
+    let where_sql = conditions.join(" AND ");
     let total: i64 = conn
         .query_row(
-            "SELECT COUNT(*) FROM files WHERE name_lower LIKE ?1 ESCAPE '\\'",
-            params![contains],
+            &format!("SELECT COUNT(*) FROM files WHERE {where_sql}"),
+            params_from_iter(args.iter()),
             |row| row.get(0),
         )
         .unwrap_or(0);
 
-    let mut hits: Vec<SearchHit> = Vec::new();
-    if let Ok(mut statement) = conn.prepare(
+    let (order_sql, order_args): (String, Vec<Value>) = match filters.sort.as_deref() {
+        Some("size") => ("is_dir ASC, size DESC, modified_ms DESC".to_string(), Vec::new()),
+        Some("modified") | Some("recent") => {
+            ("is_dir ASC, modified_ms DESC".to_string(), Vec::new())
+        }
+        _ => match &contains {
+            Some(_) => (
+                "CASE WHEN name_lower = ? THEN 0 WHEN name_lower LIKE ? ESCAPE '\\' THEN 1 ELSE 2 END, is_dir DESC, modified_ms DESC"
+                    .to_string(),
+                vec![
+                    Value::Text(keyword.clone()),
+                    Value::Text(prefix.clone().unwrap_or_default()),
+                ],
+            ),
+            None => ("is_dir DESC, modified_ms DESC".to_string(), Vec::new()),
+        },
+    };
+
+    let mut all_args = args;
+    all_args.extend(order_args);
+    all_args.push(Value::Integer(limit as i64));
+
+    let sql = format!(
         "SELECT path, name, ext, size, allocated, created_ms, modified_ms, is_dir, volume, parent
          FROM files
-         WHERE name_lower LIKE ?1 ESCAPE '\\'
-         ORDER BY
-           CASE
-             WHEN name_lower = ?2 THEN 0
-             WHEN name_lower LIKE ?3 ESCAPE '\\' THEN 1
-             ELSE 2
-           END,
-           is_dir DESC,
-           modified_ms DESC
-         LIMIT ?4",
-    ) {
-        let rows = statement.query_map(
-            params![contains, escaped, prefix, limit as i64],
-            |row| {
-                Ok(SearchHit {
-                    path: row.get(0)?,
-                    name: row.get(1)?,
-                    ext: row.get(2)?,
-                    size_bytes: row.get::<_, i64>(3)? as u64,
-                    allocated_bytes: row.get::<_, i64>(4)? as u64,
-                    created_ms: row.get::<_, i64>(5)? as u64,
-                    modified_ms: row.get::<_, i64>(6)? as u64,
-                    is_dir: row.get::<_, i64>(7)? != 0,
-                    volume: row.get(8)?,
-                    parent: row.get(9)?,
-                })
-            },
-        );
+         WHERE {where_sql}
+         ORDER BY {order_sql}
+         LIMIT ?"
+    );
+
+    let mut hits: Vec<SearchHit> = Vec::new();
+    if let Ok(mut statement) = conn.prepare(&sql) {
+        let rows = statement.query_map(params_from_iter(all_args.iter()), |row| {
+            Ok(SearchHit {
+                path: row.get(0)?,
+                name: row.get(1)?,
+                ext: row.get(2)?,
+                size_bytes: row.get::<_, i64>(3)? as u64,
+                allocated_bytes: row.get::<_, i64>(4)? as u64,
+                created_ms: row.get::<_, i64>(5)? as u64,
+                modified_ms: row.get::<_, i64>(6)? as u64,
+                is_dir: row.get::<_, i64>(7)? != 0,
+                volume: row.get(8)?,
+                parent: row.get(9)?,
+            })
+        });
         if let Ok(rows) = rows {
             hits.extend(rows.flatten());
         }
@@ -1493,9 +1631,11 @@ pub fn search_files(
     app: AppHandle,
     query: String,
     limit: Option<u32>,
+    filters: Option<SearchFilters>,
 ) -> Result<SearchResponse, String> {
     let path = database_path(&app)?;
     let limit = limit.unwrap_or(DEFAULT_LIMIT);
+    let filters = filters.unwrap_or_default();
     if !path.exists() {
         return Ok(SearchResponse {
             query,
@@ -1507,7 +1647,7 @@ pub fn search_files(
         });
     }
     let conn = open_reader(&path)?;
-    Ok(search_impl(&conn, &query, limit))
+    Ok(search_impl(&conn, &query, limit, &filters))
 }
 
 fn now_millis() -> u64 {
@@ -1572,7 +1712,7 @@ mod tests {
         // index_build 会在完成后写入元数据；测试中同步写入以覆盖「索引已建立」状态
         set_meta(&conn, "built_ms", &now_millis().to_string()).unwrap();
 
-        let response = search_impl(&conn, "q3", 50);
+        let response = search_impl(&conn, "q3", 50, &SearchFilters::default());
         assert_eq!(response.total, 1);
         assert!(response.indexed);
         assert_eq!(response.hits[0].name, "Q3-Report.pdf");
@@ -1580,13 +1720,16 @@ mod tests {
         assert_eq!(response.hits[0].size_bytes, 512);
 
         // 目录名同样可检索，且「包含匹配」会同时命中报告目录
-        let dir_response = search_impl(&conn, "EMPTY", 50);
+        let dir_response = search_impl(&conn, "EMPTY", 50, &SearchFilters::default());
         assert_eq!(dir_response.total, 1);
         assert!(dir_response.hits[0].is_dir);
-        assert_eq!(search_impl(&conn, "report", 50).total, 2);
+        assert_eq!(
+            search_impl(&conn, "report", 50, &SearchFilters::default()).total,
+            2
+        );
 
         // 通配符按字面量处理，不会匹配全部记录
-        assert_eq!(search_impl(&conn, "%", 50).total, 0);
+        assert_eq!(search_impl(&conn, "%", 50, &SearchFilters::default()).total, 0);
 
         // 重复建立索引不会产生重复行
         index_root(
@@ -1602,6 +1745,77 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM files", [], |row| row.get(0))
             .unwrap();
         assert_eq!(count, 5);
+
+        drop(conn);
+        fs::remove_dir_all(&base).ok();
+    }
+
+    #[test]
+    fn filters_restrict_by_kind_size_and_time() {
+        let base = temp_root("filters");
+        let root = base.join("data");
+        write_file(&root.join("pics").join("cover.PNG"), 2_000_000);
+        write_file(&root.join("pics").join("icon.png"), 100);
+        write_file(&root.join("docs").join("report.pdf"), 1_500_000);
+        write_file(&root.join("docs").join("notes.txt"), 10);
+        fs::create_dir_all(root.join("空目录")).unwrap();
+
+        let db = base.join("index").join("fluidsearch.db");
+        let mut conn = open_database(&db).unwrap();
+        let root_text = root.to_string_lossy().into_owned();
+        index_root(
+            &mut conn,
+            &root,
+            &root_text,
+            "filter-test",
+            &ScanControl::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+        set_meta(&conn, "built_ms", &now_millis().to_string()).unwrap();
+
+        // 无关键词、仅按大类过滤：两张图片
+        let images = SearchFilters {
+            kinds: vec!["image".to_string()],
+            ..Default::default()
+        };
+        assert_eq!(search_impl(&conn, "", 50, &images).total, 2);
+
+        // 大类 + 大小下限：只剩大于 1MB 的 cover.PNG
+        let large = SearchFilters {
+            kinds: vec!["image".to_string()],
+            min_size: Some(1_000_000),
+            ..Default::default()
+        };
+        let response = search_impl(&conn, "", 50, &large);
+        assert_eq!(response.total, 1);
+        assert_eq!(response.hits[0].name, "cover.PNG");
+
+        // 关键词与结构化条件同时生效
+        let documents = SearchFilters {
+            kinds: vec!["document".to_string()],
+            ..Default::default()
+        };
+        assert_eq!(search_impl(&conn, "report", 50, &documents).total, 1);
+
+        // 仅目录 + 名称关键词
+        let dirs = SearchFilters {
+            dirs_only: true,
+            ..Default::default()
+        };
+        let response = search_impl(&conn, "空目录", 50, &dirs);
+        assert_eq!(response.total, 1);
+        assert!(response.hits[0].is_dir);
+
+        // 修改时间下限在未来时没有任何结果
+        let future = SearchFilters {
+            modified_after_ms: Some(now_millis() + 60_000),
+            ..Default::default()
+        };
+        assert_eq!(search_impl(&conn, "", 50, &future).total, 0);
+
+        // 空关键词且无条件时不做全表返回
+        assert_eq!(search_impl(&conn, "", 50, &SearchFilters::default()).total, 0);
 
         drop(conn);
         fs::remove_dir_all(&base).ok();

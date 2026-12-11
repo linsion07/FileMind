@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import {
   Activity,
   Database,
@@ -15,9 +15,9 @@ import {
 } from "lucide-react";
 import { PageHeader } from "@/components/layout";
 import { Badge, Button, EmptyState, IconButton, Panel, TextInput } from "@/components/ui";
-import { FileGlyph } from "@/components/fileIcons";
-import type { FileKind } from "@/data/types";
+import { FileGlyph, kindOfExtension } from "@/components/fileIcons";
 import { formatBytes } from "@/lib/format";
+import { describePlan, parseQuery } from "@/lib/nlQuery";
 import { cn } from "@/lib/utils";
 import { isDesktop, openPath, revealPath } from "@/services/system";
 import type { SearchHit } from "@/services/search";
@@ -29,24 +29,6 @@ import { toast } from "@/store/app";
 const methodLabels: Record<string, string> = {
   "directory-walk": "目录遍历（全量重建；后续变更由实时监听增量写入）",
 };
-
-const extensionKinds: Record<string, FileKind> = {
-  txt: "doc", md: "doc", pdf: "doc", doc: "doc", docx: "doc", rtf: "doc",
-  xls: "sheet", xlsx: "sheet", csv: "sheet",
-  ppt: "slide", pptx: "slide",
-  png: "image", jpg: "image", jpeg: "image", gif: "image", webp: "image", svg: "image",
-  mp4: "video", mov: "video", avi: "video", mkv: "video", webm: "video",
-  mp3: "audio", wav: "audio", flac: "audio", aac: "audio", m4a: "audio",
-  zip: "archive", rar: "archive", "7z": "archive", tar: "archive", gz: "archive",
-  ts: "code", tsx: "code", js: "code", jsx: "code", json: "code", html: "code", css: "code",
-  psd: "design", ai: "design", sketch: "design", fig: "design",
-  exe: "app", msi: "app", dll: "app",
-};
-
-function kindOf(hit: SearchHit): FileKind {
-  if (hit.isDir) return "folder";
-  return extensionKinds[hit.ext.toLowerCase()] ?? "doc";
-}
 
 function formattedTime(ms: number): string {
   if (!ms) return "—";
@@ -77,6 +59,7 @@ function DesktopSearch() {
   const progress = useSearchStore((state) => state.progress);
   const buildResult = useSearchStore((state) => state.buildResult);
   const query = useSearchStore((state) => state.query);
+  const lastQuery = useSearchStore((state) => state.lastQuery);
   const response = useSearchStore((state) => state.response);
   const searching = useSearchStore((state) => state.searching);
   const error = useSearchStore((state) => state.error);
@@ -96,6 +79,9 @@ function DesktopSearch() {
   const targets = volumes
     .filter((volume) => volume.ready && volume.totalBytes > 0 && volume.kind !== "cdrom")
     .map((volume) => volume.mount);
+
+  // 输入即解析：本地规则先把自然语言拆成关键词与结构化条件，不发送任何请求
+  const chips = useMemo(() => describePlan(parseQuery(query)), [query]);
 
   const ready = stats?.ready ?? false;
 
@@ -183,7 +169,7 @@ function DesktopSearch() {
             <TextInput
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="按文件名检索整个已索引磁盘，例如 report、.pdf、setup"
+              placeholder="试试：最近 7 天大于 100MB 的视频、昨天的 .pdf、report"
               className="h-9 pl-8"
               aria-label="全局搜索关键词"
             />
@@ -192,6 +178,22 @@ function DesktopSearch() {
             {searching ? "检索中…" : "搜索"}
           </Button>
         </form>
+
+        <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px] text-ink-3">
+          <span>自然语言</span>
+          {chips.length > 0 ? (
+            chips.map((label) => (
+              <Badge key={label} tone="neutral">
+                {label}
+              </Badge>
+            ))
+          ) : (
+            <span>
+              支持「最近 7 天大于 100MB 的视频」「昨天的 .pdf 文件」「最大的文件」；按 Alt+Space
+              可随时唤起浮窗。
+            </span>
+          )}
+        </div>
 
         {building ? (
           <div className="mt-2.5 space-y-1.5 rounded-[7px] border border-line bg-panel-alt px-3 py-2">
@@ -303,7 +305,7 @@ function DesktopSearch() {
             <EmptyState
               icon={<FolderSearch />}
               title="索引中没有匹配项"
-              description={`关键词「${response.query}」未命中任何已索引的文件名或目录名。`}
+              description={`关键词「${lastQuery ?? response.query}」未命中任何已索引的文件名或目录名。`}
               action={
                 <span className="num text-[10.5px] text-ink-3">
                   共 {response.total} 项 · 用时 {response.elapsedMs} ms
@@ -314,7 +316,7 @@ function DesktopSearch() {
             <>
               <div className="flex h-10 items-center justify-between border-b border-line px-3">
                 <span className="text-[11px] font-medium text-ink-2">
-                  搜索结果 · 「{response.query}」
+                  搜索结果 · 「{lastQuery ?? response.query}」
                 </span>
                 <span className="num flex items-center gap-1.5 text-[10.5px] text-ink-3">
                   <Timer className="size-3" />
@@ -343,7 +345,7 @@ function DesktopSearch() {
                       >
                         <td className="px-3 py-1.5">
                           <div className="flex min-w-0 items-center gap-2.5">
-                            <FileGlyph kind={kindOf(hit)} size={26} />
+                            <FileGlyph kind={kindOfExtension(hit.ext, hit.isDir)} size={26} />
                             <div className="min-w-0">
                               <div className="truncate text-[12.5px] text-ink">{hit.name}</div>
                               <div className="truncate text-[10px] text-ink-3">

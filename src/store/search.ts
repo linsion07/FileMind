@@ -14,6 +14,7 @@ import {
   type IndexWatchStatus,
   type SearchResponse,
 } from "@/services/search";
+import { parseQuery } from "@/lib/nlQuery";
 import { isDesktop } from "@/services/system";
 
 interface SearchState {
@@ -25,6 +26,7 @@ interface SearchState {
   progress: IndexProgress | null;
   buildResult: IndexBuildResult | null;
   query: string;
+  lastQuery: string | null;
   response: SearchResponse | null;
   searching: boolean;
   error: string | null;
@@ -99,6 +101,7 @@ export const useSearchStore = create<SearchState>((set, get) => ({
   progress: null,
   buildResult: null,
   query: "",
+  lastQuery: null,
   response: null,
   searching: false,
   error: null,
@@ -155,14 +158,25 @@ export const useSearchStore = create<SearchState>((set, get) => ({
 
   run: async (query) => {
     if (!isDesktop) return;
-    const keyword = (query ?? get().query).trim();
-    if (!keyword) {
-      set({ response: null, error: null });
+    const raw = (query ?? get().query).trim();
+    if (!raw) {
+      set({ response: null, error: null, lastQuery: null });
       return;
     }
-    set({ searching: true, error: null });
+    set({ searching: true, error: null, lastQuery: raw });
     try {
-      const response = await searchFiles(keyword);
+      const plan = parseQuery(raw);
+      const response = await searchFiles(plan.keyword, 200, {
+        extensions: plan.extensions,
+        kinds: plan.kinds,
+        minSize: plan.minSize,
+        maxSize: plan.maxSize,
+        modifiedAfterMs: plan.modifiedAfterMs,
+        modifiedBeforeMs: plan.modifiedBeforeMs,
+        dirsOnly: plan.dirsOnly,
+        filesOnly: plan.filesOnly,
+        sort: plan.sort,
+      });
       set({ response, searching: false });
     } catch (reason) {
       set({ searching: false, response: null, error: messageOf(reason) });

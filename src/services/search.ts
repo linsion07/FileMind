@@ -59,6 +59,23 @@ export interface SearchResponse {
   hits: SearchHit[];
 }
 
+/**
+ * 结构化检索条件：由本地自然语言解析（`src/lib/nlQuery.ts`）或用户显式触发的
+ * AI 解析得到。字段缺省时等价于旧版纯关键词检索。
+ */
+export interface SearchFilters {
+  extensions?: string[];
+  kinds?: string[];
+  minSize?: number;
+  maxSize?: number;
+  modifiedAfterMs?: number;
+  modifiedBeforeMs?: number;
+  dirsOnly?: boolean;
+  filesOnly?: boolean;
+  root?: string;
+  sort?: "size" | "modified";
+}
+
 export interface IndexWatchStatus {
   active: boolean;
   roots: string[];
@@ -105,8 +122,35 @@ export async function indexCancel(taskId: string): Promise<boolean> {
   return invoke<boolean>("index_cancel", { taskId });
 }
 
-export async function searchFiles(query: string, limit = 200): Promise<SearchResponse> {
-  return invoke<SearchResponse>("search_files", { query, limit });
+export async function searchFiles(
+  query: string,
+  limit = 200,
+  filters?: SearchFilters,
+): Promise<SearchResponse> {
+  return invoke<SearchResponse>("search_files", { query, limit, filters: filters ?? null });
+}
+
+/* ------------------------------------------------------------------ */
+/* Alt+Space 全局浮窗                                                  */
+/* ------------------------------------------------------------------ */
+
+export interface QuickStatus {
+  hotkey: string;
+  registered: boolean;
+  error: string | null;
+}
+
+export async function quickStatus(): Promise<QuickStatus> {
+  return invoke<QuickStatus>("quick_status");
+}
+
+export async function quickHide(): Promise<void> {
+  return invoke<void>("quick_hide");
+}
+
+/** 热键唤起浮窗时后端会广播该事件，前端据此清空输入并聚焦 */
+export function onQuickShow(handler: () => void): Promise<UnlistenFn> {
+  return listen("quick://show", () => handler());
 }
 
 export function onIndexProgress(handler: (progress: IndexProgress) => void): Promise<UnlistenFn> {
