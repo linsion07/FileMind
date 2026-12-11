@@ -4,6 +4,16 @@
 
 ## [未发布] - V0.6.0 开发中
 
+### 新增（阶段二：真实设备识别、动态磁盘列表与文件操作）
+
+- 设备识别：`src-tauri/src/disks.rs` 为 `VolumeInfo` 新增 `busType`（nvme / sata / usb / scsi / sas / mmc / virtual / network / unknown）与 `mediaType`（ssd / hdd / removable / optical / network / unknown），并补充 `connected`；通过 `CreateFileW("\\\\.\\X:")` + `DeviceIoControl(IOCTL_STORAGE_QUERY_PROPERTY)` 只读读取 `STORAGE_DEVICE_DESCRIPTOR` 的 BusType、RemovableMedia 与 `StorageDeviceSeekPenaltyProperty`，查询失败一律返回 `unknown`，不做推断。
+- 文件操作后端 `src-tauri/src/fileops.rs`：`guard` / `guard_name` 路径与名称安全校验（拒绝相对路径、`..`、盘符根、Windows / Program Files / ProgramData、回收站与卷信息目录、重解析点），命令 `open_path`、`reveal_path`（资源管理器 `/select,`）、`rename_entry`、`create_folder`、`copy_entries`、`move_entries`；复制与移动不跟随符号链接与目录联接点，跨卷移动为复制后删除源。
+- 文件删除入隔离区：`cleanup.rs` 新增 `cleanup_trash_paths` 与 `trash_core`，只把用户显式选择的**文件**移入 `<app_data_dir>/quarantine/<batchId>/files/`；文件夹、只读文件、系统目录、隔离区自身一律拒绝；`Manifest` 新增向后兼容的 `origin` 字段（`cleanup` / `fileops`），永久删除仍只能 `cleanup_purge(confirm=true)`。
+- 新增 `src/store/devices.ts`：真实卷为唯一数据源，窗口可见时每 10s 刷新，失败只记录错误，不回退任何演示数据。
+- `src/navigation.ts`：路由改为 `StaticRouteId | device:${volumeId}`；存储设备分组由 `buildDeviceItems` 按真实卷生成（使用率徽标、未就绪状态、固定 NAS 入口），删除硬编码 C / D / 外部存储条目；`getRouteMeta(route, volumes)` 提供真实标题，卷不存在时显示「该设备当前未连接」。
+- 前端文件管理（`RealFilesBrowser.tsx`）：双击文件用系统默认应用打开、资源管理器定位、复制路径、重命名、新建文件夹、复制到 / 移动到（系统目录选择器）、移入隔离区（二次确认）、隔离区对话框（恢复 / 永久删除需确认）。
+- 设备页（`Disk.tsx`）按真实卷匹配，展示介质·总线·就绪状态；SMART 健康状态仍标注「尚未接入」。
+
 ### 变更（阶段一：移除生产环境演示数据）
 
 - 删除 `src/data/mock.ts`（1228 行演示数据集），领域类型与展示映射迁至 `src/data/types.ts`，版本号迁至 `src/lib/appInfo.ts`；生产代码中不再存在虚构磁盘、文件、容量、趋势、建议、NAS、扫描与清理结果。

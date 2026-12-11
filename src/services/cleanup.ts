@@ -111,6 +111,7 @@ export interface RealCleanupReport {
 export interface CleanupBatch {
   batchId: string;
   createdMs: number;
+  origin: string;
   itemCount: number;
   quarantinedCount: number;
   restoredCount: number;
@@ -161,6 +162,20 @@ export async function cleanupExecute(roots: string[]): Promise<RealCleanupReport
 export async function cleanupBatches(): Promise<CleanupBatch[]> {
   requireDesktop();
   return invoke<CleanupBatch[]>("cleanup_batches");
+}
+
+export interface TrashReport {
+  batchId: string;
+  movedItems: number;
+  failedItems: number;
+  quarantinedBytes: number;
+  failures: CleanupFailure[];
+}
+
+/** 文件管理页的安全删除：只移入可恢复隔离区，不做永久删除。 */
+export async function trashPaths(paths: string[]): Promise<TrashReport> {
+  requireDesktop();
+  return invoke<TrashReport>("cleanup_trash_paths", { paths });
 }
 
 export async function cleanupRestore(batchId: string): Promise<RestoreReport> {

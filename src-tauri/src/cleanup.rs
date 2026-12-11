@@ -750,6 +750,9 @@ struct Manifest {
     batch_id: String,
     created_ms: u64,
     app_version: String,
+    /// 批次来源：`cleanup`（缓存清理）或 `fileops`（文件管理中的安全删除）
+    #[serde(default)]
+    origin: String,
     items: Vec<ManifestItem>,
     failures: Vec<ManifestFailure>,
 }
@@ -926,6 +929,7 @@ fn execute_roots_core(
         batch_id: batch_id.clone(),
         created_ms: now_ms(),
         app_version: env!("CARGO_PKG_VERSION").to_string(),
+        origin: "cleanup".to_string(),
         items: Vec::new(),
         failures: Vec::new(),
     };
@@ -1159,6 +1163,8 @@ fn execute_roots_core(
 pub struct CleanupBatch {
     pub batch_id: String,
     pub created_ms: u64,
+    /// cleanup / fileops
+    pub origin: String,
     pub item_count: u64,
     pub quarantined_count: u64,
     pub restored_count: u64,
@@ -1191,6 +1197,11 @@ fn list_batches(app: &AppHandle) -> Result<Vec<CleanupBatch>, String> {
         let mut batch = CleanupBatch {
             batch_id: manifest.batch_id.clone(),
             created_ms: manifest.created_ms,
+            origin: if manifest.origin.is_empty() {
+                "cleanup".to_string()
+            } else {
+                manifest.origin.clone()
+            },
             item_count: manifest.items.len() as u64,
             quarantined_count: 0,
             restored_count: 0,
@@ -1365,6 +1376,187 @@ fn purge_batch_core(batch_id: &str, confirm: bool, root: &Path) -> Result<PurgeR
 }
 
 /* ------------------------------------------------------------------ */
+/* 文件管理中的安全删除（移入隔离区，可恢复）                          */
+/* ------------------------------------------------------------------ */
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct TrashReport {
+    pub batch_id: String,
+    pub moved_items: u64,
+    pub failed_items: u64,
+    pub quarantined_bytes: u64,
+    pub failures: Vec<CleanupFailure>,
+}
+
+const TRASH_BLOCKED_COMPONENTS: &[&str] = &[
+    "windows",
+    "program files",
+    "program files (x86)",
+    "programdata",
+    "$recycle.bin",
+    "system volume information",
+    "recovery",
+    "boot",
+    "perflogs",
+];
+
+/// 用户显式删除的路径校验：拒绝系统目录、盘符根目录、重解析点与隔离区自身。
+fn trash_guard(raw: &str, quarantine: &Path) -> Result<PathBuf, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("路径为空".to_string());
+    }
+    let path = PathBuf::from(trimmed);
+    let text = normalize(&path);
+    if !text.contains('\\') || text.len() <= 3 {
+        return Err("不允许直接删除驱动器根目录".to_string());
+    }
+    let components: Vec<String> = text
+        .split('\\')
+        .skip(1)
+        .filter(|part| !part.is_empty())
+        .map(|part| part.to_string())
+        .collect();
+    if components.iter().any(|part| part == ".." || part == ".") {
+        return Err("路径包含非法跳转成分".to_string());
+    }
+    if components
+        .iter()
+        .any(|part| TRASH_BLOCKED_COMPONENTS.contains(&part.as_str()))
+    {
+        return Err("该路径位于受保护的系统或程序目录内".to_string());
+    }
+    for variable in ["SYSTEMROOT", "WINDIR", "PROGRAMFILES", "PROGRAMW6432", "PROGRAMDATA"] {
+        if let Some(root) = env_dir(variable) {
+            if under(&text, &normalize(&root)) {
+                return Err("该路径位于受保护的系统目录内".to_string());
+            }
+        }
+    }
+    let quarantine_text = normalize(quarantine);
+    if under(&text, &quarantine_text) {
+        return Err("不能删除 FileMind 隔离区中的内容".to_string());
+    }
+
+    let meta = fs::symlink_metadata(&path).map_err(|error| format!("无法读取文件：{error}"))?;
+    if is_reparse(&meta) {
+        return Err("符号链接与目录联接点不会被删除".to_string());
+    }
+    if !meta.is_file() {
+        return Err("当前仅支持删除文件，文件夹请先在资源管理器中处理".to_string());
+    }
+    Ok(path)
+}
+
+fn trash_core(paths: &[String], quarantine: &Path) -> Result<TrashReport, String> {
+    if paths.is_empty() {
+        return Err("没有选中任何文件".to_string());
+    }
+    if paths.len() > 2000 {
+        return Err("单次最多删除 2000 个文件".to_string());
+    }
+
+    let batch_id = format!("fileops-{}", now_ms());
+    let batch_dir = quarantine.join(&batch_id);
+    fs::create_dir_all(batch_dir.join("files")).map_err(|error| format!("无法创建隔离区：{error}"))?;
+
+    let mut manifest = Manifest {
+        batch_id: batch_id.clone(),
+        created_ms: now_ms(),
+        app_version: env!("CARGO_PKG_VERSION").to_string(),
+        origin: "fileops".to_string(),
+        items: Vec::new(),
+        failures: Vec::new(),
+    };
+
+    let mut report = TrashReport {
+        batch_id: batch_id.clone(),
+        moved_items: 0,
+        failed_items: 0,
+        quarantined_bytes: 0,
+        failures: Vec::new(),
+    };
+
+    for raw in paths {
+        let path = match trash_guard(raw, quarantine) {
+            Ok(value) => value,
+            Err(reason) => {
+                report.failed_items += 1;
+                if report.failures.len() < FAILURE_LIMIT {
+                    report.failures.push(CleanupFailure {
+                        path: raw.clone(),
+                        reason,
+                    });
+                }
+                continue;
+            }
+        };
+        let meta = match fs::symlink_metadata(&path) {
+            Ok(value) => value,
+            Err(error) => {
+                report.failed_items += 1;
+                if report.failures.len() < FAILURE_LIMIT {
+                    report.failures.push(CleanupFailure {
+                        path: raw.clone(),
+                        reason: format!("无法读取文件：{error}"),
+                    });
+                }
+                continue;
+            }
+        };
+        if meta.permissions().readonly() {
+            report.failed_items += 1;
+            if report.failures.len() < FAILURE_LIMIT {
+                report.failures.push(CleanupFailure {
+                    path: raw.clone(),
+                    reason: "文件为只读，已跳过".to_string(),
+                });
+            }
+            continue;
+        }
+
+        let allocated = allocated_size(&path).unwrap_or(meta.len());
+        let sequence = manifest.items.len() + 1;
+        let stored_rel = format!(
+            "files/{:06}_{}",
+            sequence,
+            sanitize_file_name(&file_name_lower(&path))
+        );
+        let stored = batch_dir.join(&stored_rel);
+
+        match move_file(&path, &stored) {
+            Ok(()) => {
+                report.moved_items += 1;
+                report.quarantined_bytes = report.quarantined_bytes.saturating_add(allocated);
+                manifest.items.push(ManifestItem {
+                    original: path.to_string_lossy().into_owned(),
+                    stored: stored_rel,
+                    size_bytes: meta.len(),
+                    allocated_bytes: allocated,
+                    moved_ms: now_ms(),
+                    status: "quarantined".to_string(),
+                    restored_ms: 0,
+                    purged_ms: 0,
+                });
+            }
+            Err(reason) => {
+                report.failed_items += 1;
+                if report.failures.len() < FAILURE_LIMIT {
+                    report.failures.push(CleanupFailure {
+                        path: raw.clone(),
+                        reason,
+                    });
+                }
+            }
+        }
+    }
+
+    write_manifest(&batch_dir.join("manifest.json"), &manifest)?;
+    Ok(report)
+}
+
+/* ------------------------------------------------------------------ */
 /* Tauri 命令                                                          */
 /* ------------------------------------------------------------------ */
 
@@ -1403,6 +1595,13 @@ pub fn cleanup_purge(
 ) -> Result<PurgeReport, String> {
     let quarantine = quarantine_root(&app)?;
     purge_batch_core(&batch_id, confirm, &quarantine)
+}
+
+/// 文件管理页的安全删除：只把用户显式选择的文件移入可恢复隔离区。
+#[tauri::command]
+pub fn cleanup_trash_paths(app: AppHandle, paths: Vec<String>) -> Result<TrashReport, String> {
+    let quarantine = quarantine_root(&app)?;
+    trash_core(&paths, &quarantine)
 }
 
 /* ------------------------------------------------------------------ */
@@ -1560,6 +1759,53 @@ mod tests {
             .permissions();
         permissions.set_readonly(false);
         let _ = fs::set_permissions(cache.join("keep.txt"), permissions);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn trash_paths_quarantine_and_restore() {
+        let root = test_root("trash");
+        let quarantine = root.join("quarantine");
+        let doc = root.join("我的资料").join("季度报告.xlsx");
+        write_file(&doc, b"filemind-user-file");
+        let folder = root.join("普通文件夹");
+        fs::create_dir_all(&folder).expect("创建测试文件夹");
+        let readonly = root.join("只读.txt");
+        write_file(&readonly, b"readonly");
+        let mut permissions = fs::metadata(&readonly).expect("读取元数据").permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&readonly, permissions).expect("设置只读");
+
+        let report = trash_core(
+            &[
+                doc.to_string_lossy().into_owned(),
+                folder.to_string_lossy().into_owned(),
+                "C:\\Windows\\System32\\config\\system".to_string(),
+                readonly.to_string_lossy().into_owned(),
+                quarantine
+                    .join("fileops-1")
+                    .join("files")
+                    .to_string_lossy()
+                    .into_owned(),
+            ],
+            &quarantine,
+        )
+        .expect("执行安全删除");
+
+        assert_eq!(report.moved_items, 1, "只允许隔离普通文件");
+        assert_eq!(report.failed_items, 4, "文件夹、系统目录、只读文件与隔离区均应拒绝");
+        assert!(!doc.exists(), "文件应已移入隔离区");
+        assert!(folder.exists(), "文件夹不得被删除");
+        assert!(readonly.exists(), "只读文件不得被删除");
+        assert!(report.quarantined_bytes > 0);
+
+        let restore = restore_batch_core(&report.batch_id, &quarantine).expect("恢复隔离文件");
+        assert_eq!(restore.restored_files, 1);
+        assert!(doc.exists(), "恢复后文件应回到原路径");
+
+        let mut permissions = fs::metadata(&readonly).expect("读取元数据").permissions();
+        permissions.set_readonly(false);
+        let _ = fs::set_permissions(&readonly, permissions);
         let _ = fs::remove_dir_all(&root);
     }
 }

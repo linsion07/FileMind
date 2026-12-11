@@ -34,9 +34,24 @@
 | P15 | Windows EXE 打包与发布 | 已完成（NSIS EXE 已产出并验证） |
 | P16 | Rust 真实清理与安全机制 | 已完成（临时目录测试通过；真实窗口人工验收待执行） |
 | P17 | V0.6.0 阶段一：移除生产环境演示数据 | 已完成（typecheck / test / build / 浏览器冒烟通过） |
-| P18 | V0.6.0 阶段二：真实设备、文件浏览与容量统计 | 进行中 |
+| P18 | V0.6.0 阶段二：真实设备、文件浏览与容量统计 | 已完成（真实窗口：设备列表与真实目录已验证；写操作待人工点击验收） |
 
 ## 近期完成（倒序）
+
+### 2026-12-11 · V0.6.0 阶段二：真实设备、文件操作与动态侧边栏
+
+- `src-tauri/src/disks.rs`：`VolumeInfo` 新增 `busType`（nvme/sata/usb/scsi/sas/mmc/virtual/network/unknown）、`mediaType`（ssd/hdd/removable/optical/network/unknown）与 `connected`；通过 `CreateFileW("\\\\.\\X:")` + `DeviceIoControl(IOCTL_STORAGE_QUERY_PROPERTY)` 只读读取 `STORAGE_DEVICE_DESCRIPTOR.BusType` 与 `StorageDeviceSeekPenaltyProperty`，查询被拒绝时一律返回 `unknown`，界面显示「介质未知 / 总线未知」，不做任何推断。
+- 新增 `src-tauri/src/fileops.rs`：`guard` / `guard_name` 路径与名称安全校验（拒绝相对路径、`..`、盘符根、Windows / Program Files / ProgramData、回收站与卷信息目录、重解析点），命令 `open_path`、`reveal_path`（资源管理器 `/select,`）、`rename_entry`、`create_folder`、`copy_entries`、`move_entries`（跨卷移动为复制 + 删除源），复制/移动均不跟随符号链接与目录联接点。
+- `src-tauri/src/cleanup.rs`：`Manifest` 新增向后兼容的 `origin` 字段（`cleanup` / `fileops`），`CleanupBatch` 暴露 `origin`；新增 `cleanup_trash_paths` 命令与 `trash_core`：文件管理页的删除只会把用户显式选择的**文件**移入 `<app_data_dir>/quarantine/<batchId>/`，文件夹、只读文件、系统目录、隔离区自身一律拒绝，永久删除仍需 `cleanup_purge(confirm=true)`。
+- 前端 `src/services/system.ts` 扩展 `VolumeInfo` 并新增 `openPath` / `revealPath` / `renameEntry` / `createFolder` / `copyEntries` / `moveEntries`；`src/services/cleanup.ts` 新增 `trashPaths` 与批次 `origin`。
+- 新增 `src/store/devices.ts`：真实卷为唯一数据源，窗口可见时 10s 轮询，失败不回退任何演示数据。
+- `src/navigation.ts`：路由改为 `StaticRouteId | device:${volumeId}`，`routeMeta` 拆为 `staticRouteMeta` + `getRouteMeta(route, volumes)`；存储设备分组改由 `buildDeviceItems` 按真实卷生成（含使用率徽标与 NAS 入口），删除硬编码 C / D / 外部存储条目。
+- `layout.tsx`：侧边栏渲染真实设备并新增「刷新设备」与「未检测到可用卷」提示；工具栏与命令面板改用 `getRouteMeta` / `buildAllNavItems`。`App.tsx` 支持 `device:` 路由并负责设备轮询（最小化/隐藏时暂停）。
+- `src/pages/Disk.tsx`：按真实卷 ID 匹配，卷不存在时显示「设备 XX 未连接」，展示介质/总线类型与就绪状态。
+- `src/components/RealFilesBrowser.tsx`：新增打开文件、资源管理器定位、复制路径、重命名、新建文件夹、复制到 / 移动到（系统目录选择器）、移入隔离区（二次确认）与隔离区对话框（恢复 / 永久删除需确认）；双击文件改为调用系统默认应用。
+- 验证：`npm run typecheck`、`npm run test`、`npm run build` 通过；`cargo check` 通过；`cargo test --lib` 9 passed（新增 `trash_paths_quarantine_and_restore`、`copy_and_move_roundtrip_in_temp_dir`、`guard_rejects_system_and_relative_paths`、`guard_name_rejects_separators_and_dots`、`volumes_report_bus_and_media_types`），全部测试目录为 `%LOCALAPPDATA%\Temp\FileMind*Test-*`。
+- 未验证：真实 Tauri 窗口内的写操作人工点击验收（新建文件夹、重命名、复制 / 移动、移入隔离区与恢复）；本机非管理员运行时 `IOCTL_STORAGE_QUERY_PROPERTY` 返回「拒绝访问」，因此介质/总线显示为 `unknown`，已如实展示而非猜测。
+- 真实窗口已验证（`npm run tauri dev`）：侧边栏按真实卷生成「OS C: 67% / 应用 D: 69% / 新加卷 E: 24%」并带「刷新设备」入口；文件管理显示真实 `E:\` 43 项（40 个文件夹）、真实修改时间与大小，「真实数据」徽标、新建文件夹 / 隔离区 / 刷新当前目录按钮可见；详情面板显示真实路径、来源「真实磁盘」与写操作说明。同时修正标题栏「只读模式」为「本地模式」、底部版本行「本地只读版」为「本地优先版」，避免与实际写能力矛盾。
 
 ### 2026-12-11 · V0.6.0 阶段一：移除生产环境演示数据
 

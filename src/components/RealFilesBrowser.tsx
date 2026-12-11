@@ -1,22 +1,34 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  ArchiveRestore,
   ChevronRight,
+  ClipboardCopy,
+  Copy,
   CornerUpLeft,
+  ExternalLink,
+  FolderPlus,
   FolderSearch,
   HardDrive,
   LayoutGrid,
   List,
   LoaderCircle,
+  MapPin,
+  MoveRight,
+  Pencil,
   RefreshCw,
   Search,
   ShieldCheck,
+  ShieldAlert,
+  Trash2,
   Usb,
 } from "lucide-react";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { PageHeader } from "@/components/layout";
 import {
   Badge,
   Button,
   CustomSelect,
+  Dialog,
   IconButton,
   Panel,
   Segmented,
@@ -27,11 +39,24 @@ import type { FileKind } from "@/data/types";
 import { formatBytes } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import {
+  copyEntries,
+  createFolder,
+  isDesktop,
   listDirectory,
-  listVolumes,
+  moveEntries,
+  openPath,
+  renameEntry,
+  revealPath,
   type DirectoryEntry,
-  type VolumeInfo,
 } from "@/services/system";
+import {
+  cleanupBatches,
+  cleanupPurge,
+  cleanupRestore,
+  trashPaths,
+  type CleanupBatch,
+} from "@/services/cleanup";
+import { useDeviceStore } from "@/store/devices";
 import { toast } from "@/store/app";
 
 type SortKey = "default" | "name" | "size";
@@ -96,7 +121,8 @@ export interface RealFilesBrowserProps {
 }
 
 export function RealFilesBrowser({ rootPath, embedded = false }: RealFilesBrowserProps = {}) {
-  const [volumes, setVolumes] = useState<VolumeInfo[]>([]);
+  const volumes = useDeviceStore((state) => state.volumes);
+  const refreshVolumes = useDeviceStore((state) => state.refresh);
   const [cwd, setCwd] = useState<string | null>(null);
   const [entries, setEntries] = useState<DirectoryEntry[]>([]);
   const [loading, setLoading] = useState(false);
@@ -106,6 +132,16 @@ export function RealFilesBrowser({ rootPath, embedded = false }: RealFilesBrowse
   const [sort, setSort] = useState<SortKey>("default");
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [detailOpen, setDetailOpen] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [renameValue, setRenameValue] = useState("");
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createValue, setCreateValue] = useState("");
+  const [trashOpen, setTrashOpen] = useState(false);
+  const [quarantineOpen, setQuarantineOpen] = useState(false);
+  const [batches, setBatches] = useState<CleanupBatch[]>([]);
+  const [batchesLoading, setBatchesLoading] = useState(false);
+  const [busyBatch, setBusyBatch] = useState<string | null>(null);
 
   const loadDirectory = useCallback(async (path: string) => {
     setLoading(true);
@@ -121,34 +157,24 @@ export function RealFilesBrowser({ rootPath, embedded = false }: RealFilesBrowse
     }
   }, []);
 
-  const loadVolumes = useCallback(async () => {
-    try {
-      const next = await listVolumes();
-      setVolumes(next);
-      return next;
-    } catch (reason) {
-      toast("读取磁盘失败", reason instanceof Error ? reason.message : String(reason), "danger");
-      return [];
-    }
-  }, []);
+  const reloadCurrent = useCallback(async () => {
+    if (cwd) await loadDirectory(cwd);
+    await refreshVolumes();
+  }, [cwd, loadDirectory, refreshVolumes]);
 
   useEffect(() => {
-    let alive = true;
     if (rootPath) {
       setCwd(rootPath);
-      return () => {
-        alive = false;
-      };
+      return;
     }
-    void loadVolumes().then((next) => {
-      if (!alive) return;
-      const first = next.find((volume) => volume.ready && volume.totalBytes > 0);
+    if (cwd) return;
+    void refreshVolumes().then(() => {
+      const first = useDeviceStore
+        .getState()
+        .volumes.find((volume) => volume.ready && volume.totalBytes > 0);
       if (first) setCwd(first.mount);
     });
-    return () => {
-      alive = false;
-    };
-  }, [loadVolumes, rootPath]);
+  }, [refreshVolumes, rootPath, cwd]);
 
   useEffect(() => {
     if (!cwd) return;
@@ -157,16 +183,26 @@ export function RealFilesBrowser({ rootPath, embedded = false }: RealFilesBrowse
   }, [cwd, loadDirectory]);
 
   const openEntry = (entry: DirectoryEntry) => {
-    if (!entry.isDir) {
-      toast("尚未接入", "真实文件的打开与预览需后续接入系统默认应用。", "warning");
+    if (entry.isDir) {
+      if (entry.isReparse) {
+        toast("已跳过重解析点", "为避免循环访问，符号链接与目录联接点不会被浏览。", "warning");
+        return;
+      }
+      setQuery("");
+      setCwd(entry.path);
       return;
     }
-    if (entry.isReparse) {
-      toast("已跳过重解析点", "为避免循环访问，符号链接与目录联接点不会被浏览。", "warning");
-      return;
+    void run(() => openPath(entry.path), "无法打开文件");
+  };
+
+  const run = async (action: () => Promise<unknown>, failTitle: string) => {
+    try {
+      await action();
+      return true;
+    } catch (reason) {
+      toast(failTitle, reason instanceof Error ? reason.message : String(reason), "danger");
+      return false;
     }
-    setQuery("");
-    setCwd(entry.path);
   };
 
   const visibleEntries = useMemo(() => {
@@ -188,17 +224,188 @@ export function RealFilesBrowser({ rootPath, embedded = false }: RealFilesBrowse
   const dirCount = visibleEntries.filter((entry) => entry.isDir).length;
   const selectedKind = selected ? kindOf(selected) : null;
 
+  const desktopGuard = () => {
+    if (isDesktop) return true;
+    toast("浏览器预览模式", "真实文件操作仅在 FileMind 桌面端可用。", "warning");
+    return false;
+  };
+
+  const handleReveal = async (entry: DirectoryEntry) => {
+    if (!desktopGuard()) return;
+    const ok = await run(() => revealPath(entry.path), "无法在资源管理器中定位");
+    if (ok) toast("已在资源管理器中定位", entry.name, "success");
+  };
+
+  const handleCopyPath = async (entry: DirectoryEntry) => {
+    try {
+      await navigator.clipboard.writeText(entry.path);
+      toast("路径已复制", entry.path, "success");
+    } catch {
+      toast("无法写入剪贴板", "当前环境未授予剪贴板权限。", "danger");
+    }
+  };
+
+  const handleRename = async () => {
+    if (!selected || !cwd) return;
+    setBusy(true);
+    try {
+      const next = await renameEntry(selected.path, renameValue);
+      toast("已重命名", next, "success");
+      setRenameOpen(false);
+      setSelectedPath(next);
+      await loadDirectory(cwd);
+    } catch (reason) {
+      toast("重命名失败", reason instanceof Error ? reason.message : String(reason), "danger");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCreate = async () => {
+    if (!cwd) return;
+    setBusy(true);
+    try {
+      const next = await createFolder(cwd, createValue);
+      toast("已新建文件夹", next, "success");
+      setCreateOpen(false);
+      setCreateValue("");
+      setSelectedPath(next);
+      await loadDirectory(cwd);
+    } catch (reason) {
+      toast("新建文件夹失败", reason instanceof Error ? reason.message : String(reason), "danger");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const pickTargetDir = async (): Promise<string | null> => {
+    if (!desktopGuard()) return null;
+    const picked = await openDialog({
+      directory: true,
+      multiple: false,
+      title: "选择目标文件夹",
+    });
+    return typeof picked === "string" ? picked : null;
+  };
+
+  const handleTransfer = async (mode: "copy" | "move") => {
+    if (!selected) return;
+    const target = await pickTargetDir();
+    if (!target) return;
+    setBusy(true);
+    try {
+      const report =
+        mode === "copy"
+          ? await copyEntries([selected.path], target)
+          : await moveEntries([selected.path], target);
+      if (report.succeeded > 0) {
+        toast(
+          mode === "copy" ? "已复制" : "已移动",
+          `${selected.name} → ${target}`,
+          "success",
+        );
+        setSelectedPath(null);
+        if (cwd) await loadDirectory(cwd);
+      }
+      report.failures.forEach((failure) =>
+        toast("操作未完成", `${failure.path}：${failure.reason}`, "danger"),
+      );
+    } catch (reason) {
+      toast("操作失败", reason instanceof Error ? reason.message : String(reason), "danger");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleTrash = async () => {
+    if (!selected || !cwd) return;
+    setBusy(true);
+    try {
+      const report = await trashPaths([selected.path]);
+      if (report.movedItems > 0) {
+        toast(
+          "已移入隔离区",
+          `可随时恢复 · 批次 ${report.batchId} · ${formatBytes(report.quarantinedBytes)}`,
+          "success",
+        );
+      }
+      report.failures.forEach((failure) =>
+        toast("删除未完成", `${failure.path}：${failure.reason}`, "danger"),
+      );
+      setTrashOpen(false);
+      setSelectedPath(null);
+      await loadDirectory(cwd);
+    } catch (reason) {
+      toast("删除失败", reason instanceof Error ? reason.message : String(reason), "danger");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const loadBatches = async () => {
+    if (!desktopGuard()) return;
+    setBatchesLoading(true);
+    try {
+      setBatches(await cleanupBatches());
+    } catch (reason) {
+      toast("读取隔离区失败", reason instanceof Error ? reason.message : String(reason), "danger");
+    } finally {
+      setBatchesLoading(false);
+    }
+  };
+
+  const openQuarantine = () => {
+    setQuarantineOpen(true);
+    void loadBatches();
+  };
+
+  const handleRestore = async (batchId: string) => {
+    setBusyBatch(batchId);
+    try {
+      const report = await cleanupRestore(batchId);
+      toast(
+        "已恢复",
+        `${report.restoredFiles} 个文件 · ${formatBytes(report.restoredBytes)}`,
+        "success",
+      );
+      await loadBatches();
+      if (cwd) await loadDirectory(cwd);
+    } catch (reason) {
+      toast("恢复失败", reason instanceof Error ? reason.message : String(reason), "danger");
+    } finally {
+      setBusyBatch(null);
+    }
+  };
+
+  const handlePurge = async (batchId: string) => {
+    if (!window.confirm("永久删除该批次？删除后无法恢复。")) return;
+    setBusyBatch(batchId);
+    try {
+      const report = await cleanupPurge(batchId, true);
+      toast(
+        "已永久删除",
+        `${report.deletedFiles} 个文件 · 释放 ${formatBytes(report.freedBytes)}`,
+        "warning",
+      );
+      await loadBatches();
+    } catch (reason) {
+      toast("永久删除失败", reason instanceof Error ? reason.message : String(reason), "danger");
+    } finally {
+      setBusyBatch(null);
+    }
+  };
+
   return (
     <div className="space-y-3.5">
       {embedded ? null : (
       <PageHeader
         title="文件管理"
-        subtitle="只读浏览真实磁盘目录；不会修改、移动或删除任何文件。"
+        subtitle="浏览真实磁盘目录，并按需执行受保护的文件操作；删除一律进入可恢复隔离区。"
         demo={false}
         actions={
           <>
             <Badge tone="success" dot>
-              真实数据 · 只读
+              真实数据
             </Badge>
             <div className="relative">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-ink-3" />
@@ -206,17 +413,34 @@ export function RealFilesBrowser({ rootPath, embedded = false }: RealFilesBrowse
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder="在当前目录中搜索"
-                className="w-[200px] pl-8"
+                className="w-[180px] pl-8"
                 aria-label="搜索文件"
               />
             </div>
+            <Button
+              size="sm"
+              variant="outline"
+              icon={<FolderPlus />}
+              disabled={!cwd}
+              onClick={() => {
+                setCreateValue("新建文件夹");
+                setCreateOpen(true);
+              }}
+            >
+              新建文件夹
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              icon={<ArchiveRestore />}
+              onClick={openQuarantine}
+            >
+              隔离区
+            </Button>
             <IconButton
               label="刷新当前目录"
               icon={<RefreshCw className={loading ? "animate-spin" : undefined} />}
-              onClick={() => {
-                if (cwd) void loadDirectory(cwd);
-                void loadVolumes();
-              }}
+              onClick={() => void reloadCurrent()}
             />
           </>
         }
@@ -453,7 +677,7 @@ export function RealFilesBrowser({ rootPath, embedded = false }: RealFilesBrowse
             <span>
               共 {visibleEntries.length} 项 · 文件夹 {dirCount} 个
             </span>
-            <span className="hidden sm:block">双击文件夹进入 · 双击文件尚未接入</span>
+            <span className="hidden sm:block">双击文件夹进入 · 双击文件用系统默认应用打开</span>
           </div>
         </Panel>
 
@@ -501,32 +725,228 @@ export function RealFilesBrowser({ rootPath, embedded = false }: RealFilesBrowse
                 </div>
               </div>
 
-              <div className="mx-3 mb-3 rounded-[7px] border border-line bg-panel-alt p-2.5">
-                <div className="text-[10.5px] font-medium text-ink">操作尚未接入</div>
-                <p className="mt-1.5 text-[10.5px] leading-relaxed text-ink-2">
-                  V0.2.0 仅提供只读浏览；打开、重命名、移动与删除将在后续版本接入并二次确认。
+              <div className="mx-3 mb-3 space-y-1.5 rounded-[7px] border border-line bg-panel-alt p-2.5">
+                <div className="flex items-center gap-1.5 text-[10.5px] font-medium text-ink">
+                  <ShieldAlert className="size-3 text-ink-3" />
+                  写操作仅作用于选中项
+                </div>
+                <p className="text-[10.5px] leading-relaxed text-ink-2">
+                  重命名、复制与移动由 Rust 后端执行并做路径安全校验；删除一律移入可恢复隔离区。
                 </p>
+                <div className="grid grid-cols-2 gap-1.5 pt-1">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    icon={<ClipboardCopy />}
+                    onClick={() => void handleCopyPath(selected)}
+                  >
+                    复制路径
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    icon={<Pencil />}
+                    onClick={() => {
+                      setRenameValue(selected.name);
+                      setRenameOpen(true);
+                    }}
+                  >
+                    重命名
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    icon={<Copy />}
+                    disabled={busy}
+                    onClick={() => void handleTransfer("copy")}
+                  >
+                    复制到…
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    icon={<MoveRight />}
+                    disabled={busy}
+                    onClick={() => void handleTransfer("move")}
+                  >
+                    移动到…
+                  </Button>
+                </div>
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-1.5 border-t border-line p-2">
+            <div className="space-y-1.5 border-t border-line p-2">
+              <div className="grid grid-cols-2 gap-1.5">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  icon={<ExternalLink />}
+                  disabled={selected.isDir || busy}
+                  onClick={() => void run(() => openPath(selected.path), "无法打开文件")}
+                >
+                  打开文件
+                </Button>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  icon={<MapPin />}
+                  onClick={() => void handleReveal(selected)}
+                >
+                  显示位置
+                </Button>
+              </div>
               <Button
                 size="sm"
-                variant="outline"
-                onClick={() => toast("尚未接入", "真实文件打开需后续接入系统默认应用。", "warning")}
+                variant="danger"
+                icon={<Trash2 />}
+                className="w-full"
+                disabled={selected.isDir || busy}
+                onClick={() => setTrashOpen(true)}
               >
-                打开文件
-              </Button>
-              <Button
-                size="sm"
-                variant="primary"
-                onClick={() => toast("尚未接入", "资源管理器定位需后续接入。", "warning")}
-              >
-                显示位置
+                移入隔离区
               </Button>
             </div>
           </Panel>
         ) : null}
       </div>
+
+      <Dialog
+        open={renameOpen}
+        onClose={() => setRenameOpen(false)}
+        title="重命名"
+        description="名称由 Rust 后端校验，不允许包含路径分隔符或非法字符。"
+        footer={
+          <>
+            <Button size="sm" variant="ghost" onClick={() => setRenameOpen(false)}>
+              取消
+            </Button>
+            <Button size="sm" variant="primary" disabled={busy} onClick={() => void handleRename()}>
+              保存
+            </Button>
+          </>
+        }
+      >
+        <TextInput
+          value={renameValue}
+          onChange={(event) => setRenameValue(event.target.value)}
+          aria-label="新名称"
+          placeholder="输入新名称"
+          autoFocus
+        />
+      </Dialog>
+
+      <Dialog
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        title="新建文件夹"
+        description={cwd ? `将在 ${cwd} 下创建文件夹。` : "请先选择目录。"}
+        footer={
+          <>
+            <Button size="sm" variant="ghost" onClick={() => setCreateOpen(false)}>
+              取消
+            </Button>
+            <Button size="sm" variant="primary" disabled={busy} onClick={() => void handleCreate()}>
+              创建
+            </Button>
+          </>
+        }
+      >
+        <TextInput
+          value={createValue}
+          onChange={(event) => setCreateValue(event.target.value)}
+          aria-label="文件夹名称"
+          placeholder="新文件夹"
+          autoFocus
+        />
+      </Dialog>
+
+      <Dialog
+        open={trashOpen}
+        onClose={() => setTrashOpen(false)}
+        title="移入隔离区"
+        description="文件会被移动到 FileMind 隔离区，可在隔离区中恢复；不会直接永久删除。"
+        footer={
+          <>
+            <Button size="sm" variant="ghost" onClick={() => setTrashOpen(false)}>
+              取消
+            </Button>
+            <Button size="sm" variant="danger" disabled={busy} onClick={() => void handleTrash()}>
+              确认移入
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-1.5 rounded-[7px] border border-line bg-panel-alt p-2.5 text-[11px] text-ink-2">
+          <div className="break-all font-mono text-[10.5px] text-ink-3">{selected?.path}</div>
+          <div>系统目录、只读文件与重解析点会被自动拒绝。</div>
+        </div>
+      </Dialog>
+
+      <Dialog
+        open={quarantineOpen}
+        onClose={() => setQuarantineOpen(false)}
+        title="隔离区"
+        description="所有删除都会先进入隔离区；恢复会把文件放回原路径。"
+        width={520}
+        footer={
+          <>
+            <Button size="sm" variant="ghost" onClick={() => setQuarantineOpen(false)}>
+              关闭
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => void loadBatches()}>
+              刷新列表
+            </Button>
+          </>
+        }
+      >
+        <div className="max-h-[320px] space-y-1.5 overflow-y-auto">
+          {batchesLoading ? (
+            <div className="flex items-center justify-center gap-2 py-8 text-[11.5px] text-ink-3">
+              <LoaderCircle className="size-3.5 animate-spin" />
+              正在读取隔离区…
+            </div>
+          ) : batches.length === 0 ? (
+            <div className="py-8 text-center text-[11.5px] text-ink-3">
+              隔离区为空 · 尚未产生任何隔离批次。
+            </div>
+          ) : (
+            batches.map((batch) => (
+              <div
+                key={batch.batchId}
+                className="flex items-center justify-between gap-3 rounded-[7px] border border-line bg-panel-alt px-2.5 py-2"
+              >
+                <div className="min-w-0">
+                  <div className="truncate text-[11.5px] font-medium text-ink">
+                    {batch.origin === "fileops" ? "文件管理删除" : "缓存清理"} · {batch.itemCount} 项
+                  </div>
+                  <div className="num mt-0.5 text-[10px] text-ink-3">
+                    {formattedTime(batch.createdMs)} · 隔离 {formatBytes(batch.totalBytes)} · 待恢复{" "}
+                    {batch.quarantinedCount}
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    icon={<ArchiveRestore />}
+                    disabled={busyBatch === batch.batchId || batch.quarantinedCount === 0}
+                    onClick={() => void handleRestore(batch.batchId)}
+                  >
+                    恢复
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={busyBatch === batch.batchId || batch.itemCount === 0}
+                    onClick={() => void handlePurge(batch.batchId)}
+                  >
+                    永久删除
+                  </Button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      </Dialog>
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { useAppStore } from "@/store/app";
+import { useDeviceStore } from "@/store/devices";
 import { useResolvedTheme } from "@/hooks/useResolvedTheme";
 import { CommandPalette, Sidebar, TitleBar, Toolbar } from "@/components/layout";
 import { ToastViewport } from "@/components/ui";
@@ -41,12 +42,6 @@ function Page({ route }: { route: string }) {
       return <Duplicates />;
     case "space":
       return <Space />;
-    case "disk-c":
-      return <Disk deviceId="disk-c" />;
-    case "disk-d":
-      return <Disk deviceId="disk-d" />;
-    case "external":
-      return <Disk deviceId="external" />;
     case "nas":
       return <Nas />;
     case "settings":
@@ -54,6 +49,9 @@ function Page({ route }: { route: string }) {
     case "help":
       return <Help />;
     default:
+      if (route.startsWith("device:")) {
+        return <Disk deviceId={route.slice("device:".length)} />;
+      }
       return <Overview />;
   }
 }
@@ -97,6 +95,23 @@ export default function App() {
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: 0 });
   }, [route]);
+
+  // 设备轮询：窗口可见时每 10s 刷新真实卷列表，最小化/隐藏时暂停
+  useEffect(() => {
+    const refresh = () => void useDeviceStore.getState().refresh();
+    refresh();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") refresh();
+    }, 10000);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
 
   // 页面过渡：轻微位移 + 透明度 + 弹簧；连续切换时从当前值继续，不阻塞操作
   useLayoutEffect(() => {

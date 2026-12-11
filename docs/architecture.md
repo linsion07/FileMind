@@ -24,6 +24,7 @@
 | 数据层 | `src/data/types.ts` | 领域类型与展示映射（`riskMeta`）；不含任何业务数据 |
 | 数据层 | `src/data/providers.ts` | 服务商预设、协议标签、区域与模型目录元数据（来源 / 更新日期） |
 | 服务层 | `src/services` | `system.ts`：真实只读磁盘契约（卷、目录、扫描）；`ai.ts`：模型列表、连接测试、对话与凭据；`window.ts`：窗口控制；`cleanup.ts`：真实清理契约（全部由 Rust 执行）；浏览器环境只做能力守卫，不提供演示替代 |
+| 状态 | `src/store/devices.ts` | 真实卷列表（`listVolumes`）唯一数据源：初次加载、窗口可见时 10s 刷新；失败只记 error，不回退演示数据 |
 | 状态 | `src/store/ai.ts` | 服务商、模型目录、请求参数、快速/深度分工、用量记录、每日额度、模型价格、隐私配置与分析缓存（persist `filemind.ai`，version 2） |
 | 基础设施 | `src/lib`、`src/hooks` | 格式化、className 合并、主题解析、图表配色；`aiPolicy.ts` 为成本控制与隐私纯函数（意图分类、缓存键、脱敏、费用与额度） |
 | 设计系统 | `src/styles/index.css` | CSS 变量令牌、`.panel`、`.fm-menu`、滚动条、动效规则 |
@@ -31,9 +32,10 @@
 ## 3. 路由
 
 - 无路由库：`RouteId` 联合类型 + `useAppStore.route` 驱动渲染（`src/App.tsx`）。
-- `navigation.ts` 是导航与页面元信息的单一事实来源（分组、标签、图标、副标题）。
+- `RouteId = StaticRouteId | device:${volumeId}`：静态路由（概览、文件管理、空间分析、智能分类、缓存清理、重复文件、文件动态、AI 助手、设置、帮助、NAS）写在 `staticNavGroups`，磁盘路由由 `buildDeviceItems(volumes)` 按真实卷生成。
+- `navigation.ts` 是导航与页面元信息的单一事实来源（分组、标签、图标、副标题）；`getRouteMeta(route, volumes)` 负责解析 `device:` 路由的真实标题，卷不存在时显示「该设备当前未连接」。
 - 页面切换由 `src/App.tsx` 中的 `useLayoutEffect` + FluidMotion 驱动：进入使用页面弹簧（约 260ms），快速切换时对旧视图 `animateTo` 打断并收敛到终态，避免跳变与白屏。
-- 设备页复用 `Pages/Disk.tsx`，通过 `deviceId` 区分 `disk-c` / `disk-d` / `external` / `nas`。
+- 设备页复用 `pages/Disk.tsx`，通过 `deviceId` 匹配真实卷 `C:` / `D:` / …，不存在的卷不做任何回退。
 
 ## 4. 数据流
 
@@ -43,9 +45,14 @@ services/system.ts ──invoke──► Rust 命令（list_volumes / list_direc
         ▲                              │
         └── scan://progress / scan://done 事件
 
-services/cleanup.ts ──invoke──► cleanup.rs（cleanup_scan / plan / execute / restore / purge）
+services/cleanup.ts ──invoke──► cleanup.rs（cleanup_scan / plan / execute / restore / purge / trash_paths）
         ▲                              │
         └── cleanup://progress 事件 ────┘
+
+设备与文件操作（桌面端）：
+store/devices.ts ──► services/system.ts ──invoke──► disks.rs（list_volumes，含 busType / mediaType）
+RealFilesBrowser ──► services/system.ts ──invoke──► fileops.rs（open_path / reveal_path / rename_entry /
+                                                    create_folder / copy_entries / move_entries）
 
 空状态路径（浏览器端 / 未接入模块）：
 未接入能力 ──► pages 渲染「未接入 / 等待扫描 / 暂无数据」 ──► components/ui
@@ -90,15 +97,18 @@ services/cleanup.ts ──invoke──► cleanup.rs（cleanup_scan / plan / exe
 - `src-tauri/tauri.conf.json`：`decorations: false`、窗口尺寸与底色、`bundle.icon`、NSIS 打包目标。
 - `capabilities/default.json`：`core:default` + 窗口最小化/最大化/关闭/拖拽权限 + `dialog:default`（目录选择）。
 - 前端通过 `isDesktop`（检测 `__TAURI_INTERNALS__`）判断运行环境；浏览器预览时窗口与磁盘操作降级。
-- 命令清单（磁盘类默认只读，写命令仅清理隔离链路）：
-  - `list_volumes`：Windows API 枚举卷（盘符、文件系统、容量、可移动/网络类型）。
+- 命令清单（磁盘类默认只读，写命令仅清理隔离链路与文件操作）：
+  - `list_volumes`：Windows API 枚举卷（盘符、文件系统、容量、可移动/网络类型），并通过 `DeviceIoControl` 补充总线与介质类型（查询被拒绝时为 `unknown`）。
   - `list_directory(path)`：只读取一层目录元数据；`symlink_metadata` 不跟随链接，重解析点仅标记不进入。
   - `start_scan(root)` / `set_scan_paused(taskId, paused)` / `cancel_scan(taskId)`：递归扫描，事件 `scan://progress`、`scan://done`，支持暂停、取消、错误上限与最大文件列表。
+  - `open_path(path)` / `reveal_path(path)`：用系统默认应用打开、在资源管理器中定位（只读旁路）。
+  - `rename_entry(path, newName)` / `create_folder(parent, name)` / `copy_entries(paths, target)` / `move_entries(paths, target)`：写操作，全部先经 `fileops::guard` / `guard_name` 校验，单次上限 500 项，同名拒绝，不跟随重解析点。
   - `cleanup_scan()` / `cleanup_plan(roots)`：发现缓存位置、逐文件预览（不移动文件）。
-  - `cleanup_execute(roots)` / `cleanup_batches()` / `cleanup_restore(batchId)` / `cleanup_purge(batchId, confirm)`：隔离、批次列表、恢复与永久删除；永久删除必须 `confirm=true`。
+  - `cleanup_execute(roots)` / `cleanup_batches()` / `cleanup_restore(batchId)` / `cleanup_purge(batchId, confirm)` / `cleanup_trash_paths(paths)`：隔离、批次列表、恢复与永久删除；文件管理页删除即 `cleanup_trash_paths`（仅文件，`origin="fileops"`）；永久删除必须 `confirm=true`。
   - AI 命令见第 8 节（网络调用，不触碰本地文件）。
 - 体积统一按 1024³ 换算；`VolumeInfo.id` 形如 `C:`，`mount` 形如 `C:\`。
 - `src-tauri/src/cleanup.rs` 是唯一可写文件的模块，写入范围限于隔离区与缓存白名单内文件；保护规则（系统目录、个人目录、Git、数据库、虚拟机磁盘、凭据文件）在预览与执行两处各校验一次。
+- `src-tauri/src/fileops.rs` 负责重命名 / 新建 / 复制 / 移动的路径校验与执行，所有写路径必须先过 `guard`；删除入口不复用该模块，统一走 `cleanup.rs` 的隔离链路（`cleanup_trash_paths`），保证默认不永久删除。
 
 ## 8. AI 适配层
 

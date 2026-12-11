@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   ArrowRight,
   CircleCheck,
@@ -27,81 +27,63 @@ import {
 } from "@/components/ui";
 import { cn } from "@/lib/utils";
 import { AnimatedNumber } from "@/motion";
-import { isDesktop, listVolumes, type VolumeInfo } from "@/services/system";
+import { useDeviceStore } from "@/store/devices";
 import { toast, useAppStore } from "@/store/app";
 
 const BYTES_PER_GB = 1024 ** 3;
 
 type TabKey = "folders" | "files" | "changes";
 
+const busLabels: Record<string, string> = {
+  nvme: "NVMe",
+  sata: "SATA",
+  usb: "USB",
+  scsi: "SCSI",
+  sas: "SAS",
+  mmc: "eMMC",
+  virtual: "虚拟磁盘",
+  network: "网络",
+  unknown: "总线未知",
+};
+
+const mediaLabels: Record<string, string> = {
+  ssd: "固态硬盘",
+  hdd: "机械硬盘",
+  removable: "可移动存储",
+  optical: "光盘",
+  network: "网络位置",
+  unknown: "介质未知",
+};
+
 export default function Disk({ deviceId }: { deviceId: string }) {
   const navigate = useAppStore((state) => state.navigate);
   const [tab, setTab] = useState<TabKey>("folders");
   const [refreshing, setRefreshing] = useState(false);
-  const [loading, setLoading] = useState(isDesktop);
-  const [volumes, setVolumes] = useState<VolumeInfo[]>([]);
+  const volumes = useDeviceStore((state) => state.volumes);
+  const loading = useDeviceStore((state) => state.loading);
+  const storeRefresh = useDeviceStore((state) => state.refresh);
 
-  useEffect(() => {
-    if (!isDesktop) {
-      setLoading(false);
-      return;
-    }
-    let alive = true;
-    listVolumes()
-      .then((next) => {
-        if (alive) setVolumes(next);
-      })
-      .catch((error: unknown) => {
-        if (!alive) return;
-        setVolumes([]);
-        toast("读取磁盘失败", error instanceof Error ? error.message : String(error), "danger");
-      })
-      .finally(() => {
-        if (alive) setLoading(false);
-      });
-    return () => {
-      alive = false;
-    };
-  }, []);
-
-  const volume = useMemo(() => {
-    if (volumes.length === 0) return null;
-    if (deviceId === "external") {
-      return (
-        volumes.find((entry) => entry.kind === "external" || entry.removable) ?? volumes[0]
-      );
-    }
-    const letter = deviceId === "disk-c" ? "C" : deviceId === "disk-d" ? "D" : null;
-    if (!letter) return volumes[0];
-    return (
-      volumes.find((entry) => entry.id.toUpperCase() === deviceId.toUpperCase()) ??
-      volumes.find(
-        (entry) =>
-          entry.id.toUpperCase() === `${letter}:` ||
-          entry.mount.toUpperCase().startsWith(`${letter}:`),
-      ) ??
-      volumes[0]
-    );
-  }, [volumes, deviceId]);
+  const volume = useMemo(
+    () => volumes.find((entry) => entry.id.toUpperCase() === deviceId.toUpperCase()) ?? null,
+    [volumes, deviceId],
+  );
 
   const totalGB = volume ? volume.totalBytes / BYTES_PER_GB : 0;
   const usedGB = volume ? volume.usedBytes / BYTES_PER_GB : 0;
   const freeGB = volume ? volume.freeBytes / BYTES_PER_GB : 0;
   const percent = totalGB > 0 ? Math.min(100, (usedGB / totalGB) * 100) : 0;
-  const isExternal = volume ? volume.kind === "external" || volume.removable : false;
+  const isExternal = volume
+    ? volume.kind === "external" || volume.removable || volume.mediaType === "removable"
+    : false;
+  const deviceLabel = volume
+    ? `${mediaLabels[volume.mediaType] ?? "介质未知"} · ${busLabels[volume.busType] ?? "总线未知"}`
+    : "";
 
   const refresh = () => {
     if (refreshing) return;
-    if (!isDesktop) {
-      toast("浏览器预览模式", "真实磁盘信息仅在桌面版可读取，请使用 npm run tauri dev。", "warning");
-      return;
-    }
     setRefreshing(true);
-    listVolumes()
-      .then((next) => {
-        setVolumes(next);
-        toast("设备信息已刷新", "已重新读取真实卷的容量与文件系统信息。", "success");
-      })
+    storeRefresh()
+      .then(() => toast("设备信息已刷新", "已重新读取真实卷的容量与文件系统信息。", "success"))
       .catch((error: unknown) => {
         toast("刷新失败", error instanceof Error ? error.message : String(error), "danger");
       })
@@ -140,8 +122,8 @@ export default function Disk({ deviceId }: { deviceId: string }) {
     return (
       <div className="space-y-3.5">
         <PageHeader
-          title="设备未连接"
-          subtitle="未检测到可用的磁盘卷，无法展示设备详情。"
+          title={`设备 ${deviceId} 未连接`}
+          subtitle="该卷当前不在系统中，无法展示真实容量信息。"
           demo={false}
           actions={
             <>
@@ -179,7 +161,7 @@ export default function Disk({ deviceId }: { deviceId: string }) {
     <div className="space-y-3.5">
       <PageHeader
         title={volume.name || volume.mount}
-        subtitle={`${volume.mount} · ${volume.fileSystem || "未知文件系统"} · 只读读取真实卷信息`}
+        subtitle={`${volume.mount} · ${volume.fileSystem || "未知文件系统"} · ${deviceLabel}`}
         demo={false}
         actions={
           <>
@@ -216,8 +198,8 @@ export default function Disk({ deviceId }: { deviceId: string }) {
                   </Badge>
                 </div>
                 <div className="mt-0.5 text-[11px] text-ink-3">
-                  {volume.fileSystem || "未知文件系统"} · {totalGB.toFixed(1)} GB
-                  {isExternal ? " · 可移动设备" : " · 本机卷"} · {volume.ready ? "已就绪" : "未就绪"}
+                  {volume.fileSystem || "未知文件系统"} · {totalGB.toFixed(1)} GB · {deviceLabel} ·{" "}
+                  {volume.ready ? "已就绪" : "未就绪"}
                 </div>
               </div>
             </div>
@@ -264,8 +246,8 @@ export default function Disk({ deviceId }: { deviceId: string }) {
               note={volume.ready ? "可读取根目录" : "卷当前不可访问"}
               divider
             />
+            <Cell label="设备类型" value={deviceLabel} note="来自只读设备属性查询" divider />
             <Cell label="健康状态" value="尚未接入" note="需接入 SMART 只读接口" divider />
-            <Cell label="本月写入" value="—" note="尚未接入" divider />
           </div>
         </Panel>
 

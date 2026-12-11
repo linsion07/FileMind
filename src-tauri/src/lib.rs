@@ -1,6 +1,7 @@
 mod ai;
 mod cleanup;
 mod disks;
+mod fileops;
 mod fs_browse;
 mod scan;
 
@@ -16,6 +17,12 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             disks::list_volumes,
             fs_browse::list_directory,
+            fileops::open_path,
+            fileops::reveal_path,
+            fileops::rename_entry,
+            fileops::create_folder,
+            fileops::copy_entries,
+            fileops::move_entries,
             scan::start_scan,
             scan::set_scan_paused,
             scan::cancel_scan,
@@ -33,7 +40,8 @@ pub fn run() {
             cleanup::cleanup_execute,
             cleanup::cleanup_batches,
             cleanup::cleanup_restore,
-            cleanup::cleanup_purge
+            cleanup::cleanup_purge,
+            cleanup::cleanup_trash_paths
         ])
         .run(tauri::generate_context!())
         .expect("error while running FileMind");

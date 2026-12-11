@@ -6,6 +6,7 @@ import {
   Gauge,
   HardDrive,
   HelpCircle,
+  Network,
   PieChart,
   Server,
   Settings,
@@ -14,8 +15,10 @@ import {
   Usb,
   type LucideIcon,
 } from "lucide-react";
+import type { VolumeInfo } from "@/services/system";
 
-export type RouteId =
+/** 静态页面路由 */
+export type StaticRouteId =
   | "overview"
   | "assistant"
   | "files"
@@ -24,12 +27,12 @@ export type RouteId =
   | "cache"
   | "duplicates"
   | "space"
-  | "disk-c"
-  | "disk-d"
-  | "external"
   | "nas"
   | "settings"
   | "help";
+
+/** 真实卷路由：`device:C:` 表示一个真实磁盘卷 */
+export type RouteId = StaticRouteId | `device:${string}`;
 
 export interface NavItem {
   id: RouteId;
@@ -45,7 +48,8 @@ export interface NavGroup {
   items: NavItem[];
 }
 
-export const navGroups: NavGroup[] = [
+/** 与设备无关的固定导航分组；存储设备分组由真实卷动态生成。 */
+export const staticNavGroups: NavGroup[] = [
   {
     id: "workspace",
     label: "工作空间",
@@ -66,22 +70,47 @@ export const navGroups: NavGroup[] = [
       { id: "space", label: "空间分析", icon: PieChart },
     ],
   },
-  {
-    id: "devices",
-    label: "存储设备",
-    items: [
-      { id: "disk-c", label: "本地磁盘 C:", icon: HardDrive },
-      { id: "disk-d", label: "本地磁盘 D:", icon: HardDrive },
-      { id: "external", label: "外部存储", icon: Usb },
-      { id: "nas", label: "NAS 设备", icon: Server },
-    ],
-  },
 ];
 
 export const footerItems: NavItem[] = [
   { id: "settings", label: "设置", icon: Settings },
   { id: "help", label: "帮助与反馈", icon: HelpCircle },
 ];
+
+function deviceIcon(volume: VolumeInfo): LucideIcon {
+  if (volume.kind === "network") return Network;
+  if (volume.kind === "external" || volume.removable || volume.mediaType === "removable") return Usb;
+  return HardDrive;
+}
+
+function usagePercent(volume: VolumeInfo): number {
+  if (!volume.totalBytes) return 0;
+  return Math.min(100, Math.round((volume.usedBytes / volume.totalBytes) * 100));
+}
+
+/** 侧边栏存储设备分组：完全来自真实卷，NAS 为独立入口。 */
+export function buildDeviceItems(volumes: VolumeInfo[]): NavItem[] {
+  const items: NavItem[] = volumes.map((volume) => ({
+    id: `device:${volume.id}` as RouteId,
+    label: volume.name || volume.mount,
+    icon: deviceIcon(volume),
+    badge: volume.id,
+    meta: volume.totalBytes ? `${usagePercent(volume)}%` : volume.ready ? "" : "未就绪",
+  }));
+  items.push({ id: "nas", label: "NAS 设备", icon: Server });
+  return items;
+}
+
+export function buildNavGroups(volumes: VolumeInfo[]): NavGroup[] {
+  return [
+    ...staticNavGroups,
+    { id: "devices", label: "存储设备", items: buildDeviceItems(volumes) },
+  ];
+}
+
+export function buildAllNavItems(volumes: VolumeInfo[]): NavItem[] {
+  return [...buildNavGroups(volumes).flatMap((group) => group.items), ...footerItems];
+}
 
 export interface RouteMeta {
   title: string;
@@ -90,7 +119,7 @@ export interface RouteMeta {
   icon: LucideIcon;
 }
 
-export const routeMeta: Record<RouteId, RouteMeta> = {
+export const staticRouteMeta: Record<StaticRouteId, RouteMeta> = {
   overview: {
     title: "存储概览",
     subtitle: "实时了解你的文件、磁盘空间与存储健康状态。",
@@ -139,24 +168,6 @@ export const routeMeta: Record<RouteId, RouteMeta> = {
     group: "智能管理",
     icon: PieChart,
   },
-  "disk-c": {
-    title: "本地磁盘 C:",
-    subtitle: "系统盘容量、文件构成与空间健康度。",
-    group: "存储设备",
-    icon: HardDrive,
-  },
-  "disk-d": {
-    title: "本地磁盘 D:",
-    subtitle: "数据盘容量、文件构成与空间健康度。",
-    group: "存储设备",
-    icon: HardDrive,
-  },
-  external: {
-    title: "外部存储",
-    subtitle: "管理已连接的外部硬盘与移动存储设备。",
-    group: "存储设备",
-    icon: Usb,
-  },
   nas: {
     title: "NAS 设备",
     subtitle: "远程存储设备、目录与传输任务。",
@@ -177,7 +188,19 @@ export const routeMeta: Record<RouteId, RouteMeta> = {
   },
 };
 
-export const allNavItems: NavItem[] = [
-  ...navGroups.flatMap((group) => group.items),
-  ...footerItems,
-];
+/** 设备路由的元信息由真实卷提供；卷不存在时显示「设备未连接」。 */
+export function getRouteMeta(route: RouteId, volumes: VolumeInfo[] = []): RouteMeta {
+  if (route.startsWith("device:")) {
+    const id = route.slice("device:".length);
+    const volume = volumes.find((entry) => entry.id.toUpperCase() === id.toUpperCase());
+    return {
+      title: volume ? volume.name || volume.mount : `设备 ${id}`,
+      subtitle: volume
+        ? `${volume.mount} · ${volume.fileSystem || "未知文件系统"} · 真实卷信息`
+        : "该设备当前未连接，接入后可查看真实容量与目录。",
+      group: "存储设备",
+      icon: volume ? deviceIcon(volume) : HardDrive,
+    };
+  }
+  return staticRouteMeta[route as StaticRouteId] ?? staticRouteMeta.overview;
+}

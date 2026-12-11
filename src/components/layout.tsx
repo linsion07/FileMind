@@ -6,18 +6,20 @@ import {
   Layers2,
   Minimize2,
   PanelLeft,
+  RefreshCw,
   Search,
   Square,
   X,
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useAppStore, toast } from "@/store/app";
+import { useDeviceStore } from "@/store/devices";
 import { cn } from "@/lib/utils";
 import {
-  allNavItems,
+  buildAllNavItems,
+  buildNavGroups,
   footerItems,
-  navGroups,
-  routeMeta,
+  getRouteMeta,
   type NavItem,
   type RouteId,
 } from "@/navigation";
@@ -91,7 +93,7 @@ export function TitleBar() {
       <div className="no-drag flex items-center gap-2">
         <span className="hidden items-center gap-1.5 rounded-full border border-line px-2 py-[3px] text-[10px] text-ink-3 lg:inline-flex">
           <span className="size-1.5 rounded-full bg-success" />
-          只读模式
+          本地模式
         </span>
         <div className="flex h-10 items-center">
           <button
@@ -134,6 +136,10 @@ export function Sidebar() {
   const collapsed = useAppStore((state) => state.sidebarCollapsed);
   const groups = useAppStore((state) => state.groups);
   const toggleGroup = useAppStore((state) => state.toggleGroup);
+  const volumes = useDeviceStore((state) => state.volumes);
+  const loading = useDeviceStore((state) => state.loading);
+  const refresh = useDeviceStore((state) => state.refresh);
+  const navGroups = useMemo(() => buildNavGroups(volumes), [volumes]);
 
   return (
     <aside
@@ -177,6 +183,24 @@ export function Sidebar() {
                     onSelect={() => navigate(item.id)}
                   />
                 ))}
+                {group.id === "devices" && !collapsed ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => void refresh()}
+                      disabled={loading}
+                      className="flex h-7 w-full items-center gap-2 rounded-[5px] px-2 text-[11.5px] text-ink-3 transition-colors hover:bg-hover hover:text-ink-2 disabled:opacity-50"
+                    >
+                      <RefreshCw className={cn("size-3", loading && "animate-spin")} />
+                      刷新设备
+                    </button>
+                    {!volumes.length && !loading ? (
+                      <p className="px-2 pb-1 text-[10.5px] leading-relaxed text-ink-3">
+                        未检测到可用卷，请确认设备已连接。
+                      </p>
+                    ) : null}
+                  </>
+                ) : null}
               </NavGroupBody>
             </div>
           );
@@ -203,7 +227,7 @@ export function Sidebar() {
           {collapsed ? (
             <span className="num">v{APP_VERSION.slice(0, 3)}</span>
           ) : (
-            <span className="num">v{APP_VERSION} · 本地只读版</span>
+            <span className="num">v{APP_VERSION} · 本地优先版</span>
           )}
         </div>
       </div>
@@ -352,7 +376,8 @@ export function Toolbar() {
   const navigate = useAppStore((state) => state.navigate);
   const toggleSidebar = useAppStore((state) => state.toggleSidebar);
   const setCommandOpen = useAppStore((state) => state.setCommandOpen);
-  const meta = routeMeta[route];
+  const volumes = useDeviceStore((state) => state.volumes);
+  const meta = getRouteMeta(route, volumes);
 
   return (
     <div className="flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-line bg-panel px-4">
@@ -424,6 +449,8 @@ export function CommandPalette() {
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const volumes = useDeviceStore((state) => state.volumes);
+  const allNavItems = useMemo(() => buildAllNavItems(volumes), [volumes]);
   const { mounted, panelRef, backdropRef } = useLayerMotion<HTMLDivElement, HTMLButtonElement>(
     open,
     { panel: paletteMotion },
@@ -432,13 +459,15 @@ export function CommandPalette() {
   const results = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return allNavItems;
-    return allNavItems.filter(
-      (item) =>
+    return allNavItems.filter((item) => {
+      const meta = getRouteMeta(item.id, volumes);
+      return (
         item.label.toLowerCase().includes(q) ||
-        routeMeta[item.id].group.toLowerCase().includes(q) ||
-        routeMeta[item.id].subtitle.toLowerCase().includes(q),
-    );
-  }, [query]);
+        meta.group.toLowerCase().includes(q) ||
+        meta.subtitle.toLowerCase().includes(q)
+      );
+    });
+  }, [query, allNavItems, volumes]);
 
   useEffect(() => {
     if (open) {
@@ -505,7 +534,7 @@ export function CommandPalette() {
           ) : (
             results.map((item, i) => {
               const Icon = item.icon;
-              const meta = routeMeta[item.id];
+              const meta = getRouteMeta(item.id, volumes);
               return (
                 <button
                   key={item.id}

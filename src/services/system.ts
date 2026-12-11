@@ -5,16 +5,23 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 export const isDesktop =
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
+export type VolumeKind = "local" | "external" | "network" | "cdrom" | "ram" | "unknown";
+export type VolumeBus = "nvme" | "sata" | "usb" | "scsi" | "sas" | "mmc" | "virtual" | "network" | "unknown";
+export type VolumeMedia = "ssd" | "hdd" | "removable" | "optical" | "network" | "unknown";
+
 export interface VolumeInfo {
   id: string;
   name: string;
   mount: string;
-  kind: "local" | "external" | "network" | "cdrom" | "ram" | "unknown";
+  kind: VolumeKind;
+  busType: VolumeBus;
+  mediaType: VolumeMedia;
   fileSystem: string;
   totalBytes: number;
   freeBytes: number;
   usedBytes: number;
   ready: boolean;
+  connected: boolean;
   removable: boolean;
 }
 
@@ -82,6 +89,50 @@ export async function listVolumes(): Promise<VolumeInfo[]> {
 export async function listDirectory(path: string): Promise<DirectoryEntry[]> {
   if (!isDesktop) return [];
   return invoke<DirectoryEntry[]>("list_directory", { path });
+}
+
+/* ------------------------------------------------------------------ */
+/* 真实文件操作（写操作仅限用户显式选择的位置）                        */
+/* ------------------------------------------------------------------ */
+
+export interface TransferFailure {
+  path: string;
+  reason: string;
+}
+
+export interface TransferReport {
+  succeeded: number;
+  failed: number;
+  bytes: number;
+  failures: TransferFailure[];
+}
+
+/** 使用系统默认应用打开文件。 */
+export async function openPath(path: string): Promise<void> {
+  await invoke("open_path", { path });
+}
+
+/** 在 Windows 资源管理器中定位文件。 */
+export async function revealPath(path: string): Promise<void> {
+  await invoke("reveal_path", { path });
+}
+
+/** 重命名文件或文件夹，返回新路径。 */
+export async function renameEntry(path: string, newName: string): Promise<string> {
+  return invoke<string>("rename_entry", { path, newName });
+}
+
+/** 在指定目录下新建文件夹，返回新路径。 */
+export async function createFolder(parent: string, name: string): Promise<string> {
+  return invoke<string>("create_folder", { parent, name });
+}
+
+export async function copyEntries(paths: string[], targetDir: string): Promise<TransferReport> {
+  return invoke<TransferReport>("copy_entries", { paths, targetDir });
+}
+
+export async function moveEntries(paths: string[], targetDir: string): Promise<TransferReport> {
+  return invoke<TransferReport>("move_entries", { paths, targetDir });
 }
 
 export async function startScan(root: string): Promise<string> {
