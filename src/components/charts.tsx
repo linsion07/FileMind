@@ -24,14 +24,22 @@ echarts.use([
 /* ECharts wrapper                                                     */
 /* ------------------------------------------------------------------ */
 
+export interface ChartEventParams {
+  name?: string;
+  data?: unknown;
+}
+
 export function EChart({
   option,
   className,
   height,
+  onEvents,
 }: {
   option: EChartsCoreOption;
   className?: string;
   height?: number | string;
+  /** ECharts 事件绑定，例如 { click: (params) => ... } */
+  onEvents?: Record<string, (params: ChartEventParams) => void>;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const chartRef = useRef<ECharts | null>(null);
@@ -52,6 +60,20 @@ export function EChart({
       chartRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart || !onEvents) return;
+    const bound: Array<[string, (params: unknown) => void]> = [];
+    for (const [name, handler] of Object.entries(onEvents)) {
+      const wrapper = (params: unknown) => handler(params as ChartEventParams);
+      chart.on(name, wrapper);
+      bound.push([name, wrapper]);
+    }
+    return () => {
+      for (const [name, handler] of bound) chart.off(name, handler);
+    };
+  }, [onEvents]);
 
   useEffect(() => {
     const chart = chartRef.current;

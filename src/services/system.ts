@@ -154,3 +154,63 @@ export function onScanProgress(handler: (progress: ScanProgress) => void): Promi
 export function onScanDone(handler: (summary: ScanSummary) => void): Promise<UnlistenFn> {
   return listen<ScanSummary>("scan://done", (event) => handler(event.payload));
 }
+
+/* ------------------------------------------------------------------ */
+/* 真实空间分析（单次只读遍历 + 目录聚合）                             */
+/* ------------------------------------------------------------------ */
+
+export interface AnalyzeChild {
+  name: string;
+  path: string;
+  isDir: boolean;
+  bytes: number;
+  allocatedBytes: number;
+  files: number;
+  dirs: number;
+}
+
+export interface AnalyzeCategory {
+  id: string;
+  bytes: number;
+  allocatedBytes: number;
+  files: number;
+  topExtensions: string[];
+}
+
+export interface AnalyzeDepth {
+  depth: number;
+  bytes: number;
+  files: number;
+}
+
+export interface AnalyzeResult {
+  taskId: string;
+  root: string;
+  totalBytes: number;
+  allocatedBytes: number;
+  fileCount: number;
+  dirCount: number;
+  elapsedMs: number;
+  cancelled: boolean;
+  errors: ScanError[];
+  children: AnalyzeChild[];
+  categories: AnalyzeCategory[];
+  depths: AnalyzeDepth[];
+  largest: ScanFileEntry[];
+  unclassified: ScanFileEntry[];
+  hardlinkSavedBytes: number;
+  hardlinkSkipped: number;
+}
+
+/** 只读分析指定目录，返回任务 ID；进度与结果通过事件返回。 */
+export async function analyzeDirectory(root: string): Promise<string> {
+  return invoke<string>("analyze_directory", { root });
+}
+
+export function onAnalysisProgress(handler: (progress: ScanProgress) => void): Promise<UnlistenFn> {
+  return listen<ScanProgress>("analysis://progress", (event) => handler(event.payload));
+}
+
+export function onAnalysisDone(handler: (result: AnalyzeResult) => void): Promise<UnlistenFn> {
+  return listen<AnalyzeResult>("analysis://done", (event) => handler(event.payload));
+}

@@ -35,8 +35,22 @@
 | P16 | Rust 真实清理与安全机制 | 已完成（临时目录测试通过；真实窗口人工验收待执行） |
 | P17 | V0.6.0 阶段一：移除生产环境演示数据 | 已完成（typecheck / test / build / 浏览器冒烟通过） |
 | P18 | V0.6.0 阶段二：真实设备、文件浏览与容量统计 | 已完成（真实窗口：设备列表与真实目录已验证；写操作待人工点击验收） |
+| P19 | V0.6.0 阶段三：真实空间分析与文件分类 | 已完成（Rust 聚合 + 硬链接去重；typecheck / test / build / cargo test 通过；界面待真实窗口验收） |
 
 ## 近期完成（倒序）
+
+### 2026-12-11 · V0.6.0 阶段三：真实空间分析与文件分类
+
+- 新增 `src-tauri/src/analysis.rs`：`analyze_directory(root)` 在 Rust 后端单次遍历完成全部聚合，返回顶层子项（`bytes` / `allocatedBytes` / `files` / `dirs`）、分类统计（`id` / `bytes` / `allocatedBytes` / `files` / `topExtensions`）、目录层级占用（最多 8 层）、最大 100 个文件、未识别文件（最多 50 个）以及 `hardlinkSavedBytes` / `hardlinkSkipped`；事件为 `analysis://progress`、`analysis://done`，沿用 `scan.rs` 的 `ScanControl`（暂停 / 继续 / 取消）与 `next_task_id`。
+- 硬链接去重：每个文件以只读句柄 `CreateFileW`（`FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT`）+ `GetFileInformationByHandle` 读取「卷序列号 + 文件索引 + 链接数」，同一份数据只计字节一次但仍计文件数；稀疏 / 压缩文件用 `GetCompressedFileSizeW` 记录实际占用。
+- 分类规则：`category_of` 按扩展名白名单归为 image / video / audio / document / archive / code / installer / font / database / binary / other；`"ts"` 归代码而非视频。前端 `src/lib/fileCategory.ts` 仅提供标签与说明，不参与判定。
+- 有界传输：顶层子项超过 60 个时合并为「其他（合并显示）」（`path` 为空，保证各子项之和等于总量）；错误上限 50；每 150ms 推送一次进度。
+- `src-tauri/src/scan.rs`：`ScanControl::new` / `wait` / `paused_now`、`next_task_id`、`millis` / `allocated_size` / `extension_of` / `is_reparse_point` 开放为 `pub(crate)` 供分析复用；`start_scan` 改用 `next_task_id("scan")`。`lib.rs` 注册 `analysis::analyze_directory`。
+- 前端：`src/services/system.ts` 新增 `AnalyzeChild` / `AnalyzeCategory` / `AnalyzeDepth` / `AnalyzeResult` 与 `analyzeDirectory` / `onAnalysisProgress` / `onAnalysisDone`；新增 `src/store/analysis.ts`（栈式逐层下钻，`back()` 不重新扫描，`analyze` / `drill` / `cancel` / `togglePause` / `reset`）；`src/components/charts.tsx` 的 `EChart` 新增 `onEvents` 用于矩形树图交互。
+- `src/pages/Space.tsx` 重写：真实卷选择 / 选择目录 / 暂停 / 继续 / 取消 / 重新分析；矩形树图点击目录下钻、点击文件资源管理器定位；分类明细、占用最大的目录（前 8）、最大文件（前 8）、目录层级占用均来自真实聚合；「存储空间增长趋势」标注「未接入（需要历史快照）」，不生成推算曲线。
+- `src/pages/Categories.tsx` 重写：待归类视图展示真实未识别文件（名称 / 扩展名 / 路径 / 修改日期 / 大小 / 定位），空态区分「没有未识别文件」与「尚未执行空间分析」；分类规则视图展示各分类真实计数、占用与命中扩展名；AI 辅助分类标注「未接入」。
+- 验证：`npm run typecheck`、`npm run test`（34 tests）、`npm run build` 通过；`cargo check` 通过；`cargo test --lib` 10 passed（新增 `analyze_aggregates_children_categories_and_hardlinks`，测试目录为 `%LOCALAPPDATA%\Temp\FileMindAnalysisTest-*`，结束后删除）。
+- 未验证：空间分析与智能分类页尚未在真实 Tauri 窗口完成人工点击验收（卷分析、树图下钻、定位、暂停 / 取消），文档不宣称界面级验收通过。
 
 ### 2026-12-11 · V0.6.0 阶段二：真实设备、文件操作与动态侧边栏
 
@@ -176,6 +190,7 @@
 | `cargo check`（V0.3.0 AI 适配层） | 通过（退出码 0） |
 | AI 本地优先 / 缓存 / 额度 / 脱敏（V0.4.0 浏览器验证） | 通过（控制台无错误；真实模型调用待用户凭据验证） |
 | `cargo test --lib cleanup::`（V0.5.0） | 通过（4 tests；仅使用 `%TEMP%\FileMindCleanupTest-*` 临时目录） |
+| `cargo test --lib`（V0.6.0 阶段三） | 通过（10 tests；含硬链接去重与分类聚合，目录为 `%TEMP%\FileMindAnalysisTest-*`） |
 | release 构建与打包（V0.5.0） | 通过：`filemind.exe` 与 `FileMind_0.5.0_x64-setup.exe`（3.23 MiB，NSIS/x64） |
 | 远程 CI（`0c0be43`） | 通过：Typecheck/Build/Test 40s + Rust compile check 4m58s（Windows 运行器） |
 | 真实清理界面（V0.5.0） | 待验证（需在真实 Tauri 窗口用临时目录人工走一遍；未使用用户真实文件） |

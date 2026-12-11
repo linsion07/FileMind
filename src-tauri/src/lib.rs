@@ -1,4 +1,5 @@
 mod ai;
+mod analysis;
 mod cleanup;
 mod disks;
 mod fileops;
@@ -26,6 +27,7 @@ pub fn run() {
             scan::start_scan,
             scan::set_scan_paused,
             scan::cancel_scan,
+            analysis::analyze_directory,
             ai::ai_list_models,
             ai::ai_test_connection,
             ai::ai_chat,

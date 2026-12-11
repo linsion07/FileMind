@@ -4,6 +4,18 @@
 
 ## [未发布] - V0.6.0 开发中
 
+### 新增（阶段三：真实空间分析与文件分类）
+
+- 新增 `src-tauri/src/analysis.rs`：`analyze_directory(root)` 在 Rust 后端单次遍历完成聚合，返回顶层子项（逻辑大小 / 实际占用 / 文件数 / 目录数）、扩展名分类统计（含每类前 5 个扩展名）、目录层级占用、最大 100 个文件与未识别文件（最大 50 个），全部字段 camelCase 序列化。
+- 硬链接去重：对每个文件以只读句柄调用 `CreateFileW` + `GetFileInformationByHandle`，按「卷序列号 + 文件索引」识别同一份数据，仅在首次出现时计入字节数，同时返回 `hardlinkSavedBytes` 与 `hardlinkSkipped`；稀疏 / 压缩文件同时记录 `allocatedBytes`（`GetCompressedFileSizeW`）。
+- 分类规则在 Rust 侧按扩展名白名单归类为图片 / 视频 / 音频 / 文档 / 压缩包 / 代码 / 安装包 / 字体 / 数据库 / 二进制 / 未识别，`"ts"` 归代码而非视频；前端 `src/lib/fileCategory.ts` 仅提供展示文案。
+- 有界传输：顶层子项超过 60 个时合并为「其他（合并显示）」且保证汇总口径一致；扫描进度沿用 `ScanControl`（暂停 / 继续 / 取消），事件为 `analysis://progress` 与 `analysis://done`。
+- 前端新增 `src/services/system.ts` 的 `analyzeDirectory` / `onAnalysisProgress` / `onAnalysisDone` 与 `src/store/analysis.ts`（栈式逐层下钻，返回上级无需重新扫描）。
+- `src/components/charts.tsx` 的 `EChart` 新增 `onEvents`，用于矩形树图点击进入子目录或定位文件。
+- 空间分析页（`Space.tsx`）重写为真实数据页：卷选择 / 选择目录 / 暂停 / 继续 / 取消、矩形树图（点击目录下钻、点击文件在资源管理器定位）、分类明细、占用最大的目录、最大文件、目录层级占用；存储空间增长趋势标注「未接入（需要历史快照）」，不生成推算数据。
+- 智能分类页（`Categories.tsx`）重写：待归类视图展示真实未识别文件（名称 / 扩展名 / 路径 / 修改日期 / 大小 / 定位），分类规则视图展示各分类真实计数、占用与命中扩展名，AI 辅助分类标注「未接入」。
+- 新增 Rust 单元测试 `analyze_aggregates_children_categories_and_hardlinks`：在 `%LOCALAPPDATA%\Temp\FileMindAnalysisTest-*` 临时目录验证硬链接去重、分类聚合、层级深度与错误为空。
+
 ### 新增（阶段二：真实设备识别、动态磁盘列表与文件操作）
 
 - 设备识别：`src-tauri/src/disks.rs` 为 `VolumeInfo` 新增 `busType`（nvme / sata / usb / scsi / sas / mmc / virtual / network / unknown）与 `mediaType`（ssd / hdd / removable / optical / network / unknown），并补充 `connected`；通过 `CreateFileW("\\\\.\\X:")` + `DeviceIoControl(IOCTL_STORAGE_QUERY_PROPERTY)` 只读读取 `STORAGE_DEVICE_DESCRIPTOR` 的 BusType、RemovableMedia 与 `StorageDeviceSeekPenaltyProperty`，查询失败一律返回 `unknown`，不做推断。

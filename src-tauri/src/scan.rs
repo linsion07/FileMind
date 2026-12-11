@@ -30,9 +30,31 @@ pub struct ScanControl {
 }
 
 impl ScanControl {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::default()
     }
+
+    /// 等待暂停解除；返回 false 表示任务已被取消。
+    pub(crate) fn wait(&self) -> bool {
+        wait_if_paused(self)
+    }
+
+    pub(crate) fn paused_now(&self) -> bool {
+        self.paused.load(Ordering::Relaxed)
+    }
+}
+
+/// 生成任务 ID，扫描与分析共用同一注册表。
+pub(crate) fn next_task_id(prefix: &str) -> String {
+    format!(
+        "{}-{}-{}",
+        prefix,
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|value| value.as_millis())
+            .unwrap_or(0),
+        TASK_SEQ.fetch_add(1, Ordering::Relaxed)
+    )
 }
 
 #[derive(Clone, Default)]
@@ -113,7 +135,7 @@ pub struct ScanSummary {
     pub largest: Vec<FileEntry>,
 }
 
-fn millis(time: std::io::Result<SystemTime>) -> u64 {
+pub(crate) fn millis(time: std::io::Result<SystemTime>) -> u64 {
     time.ok()
         .and_then(|value| value.duration_since(UNIX_EPOCH).ok())
         .map(|duration| duration.as_millis() as u64)
@@ -121,7 +143,7 @@ fn millis(time: std::io::Result<SystemTime>) -> u64 {
 }
 
 /// 实际磁盘占用（压缩/稀疏文件按真实分配计算）。
-fn allocated_size(path: &Path) -> Option<u64> {
+pub(crate) fn allocated_size(path: &Path) -> Option<u64> {
     let wide: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
     let mut high: u32 = 0;
     let low = unsafe { GetCompressedFileSizeW(wide.as_ptr(), &mut high) };
@@ -131,7 +153,7 @@ fn allocated_size(path: &Path) -> Option<u64> {
     Some(((high as u64) << 32) | low as u64)
 }
 
-fn extension_of(path: &Path) -> String {
+pub(crate) fn extension_of(path: &Path) -> String {
     path.extension()
         .and_then(|value| value.to_str())
         .map(|value| value.to_ascii_lowercase())
@@ -145,7 +167,7 @@ fn relative_name(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-fn is_reparse_point(path: &Path, attributes: u32) -> bool {
+pub(crate) fn is_reparse_point(path: &Path, attributes: u32) -> bool {
     attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
         || fs::symlink_metadata(path)
             .map(|meta| meta.file_type().is_symlink())
@@ -368,14 +390,7 @@ pub fn start_scan(
         return Err("扫描目标不是目录".to_string());
     }
 
-    let task_id = format!(
-        "scan-{}-{}",
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|value| value.as_millis())
-            .unwrap_or(0),
-        TASK_SEQ.fetch_add(1, Ordering::Relaxed)
-    );
+    let task_id = next_task_id("scan");
     let control = ScanControl::new();
     registry.insert(task_id.clone(), control.clone());
 
