@@ -1,0 +1,85 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+
+/* ------------------------------------------------------------------ */
+/* FluidSearch：本地持久化索引与真实文件名搜索                          */
+/* ------------------------------------------------------------------ */
+
+export interface IndexProgress {
+  taskId: string;
+  root: string;
+  files: number;
+  dirs: number;
+  currentPath: string;
+}
+
+export interface IndexBuildResult {
+  taskId: string;
+  roots: string[];
+  files: number;
+  dirs: number;
+  elapsedMs: number;
+  cancelled: boolean;
+  errors: string[];
+}
+
+export interface IndexStats {
+  ready: boolean;
+  complete: boolean;
+  fileCount: number;
+  dirCount: number;
+  dbBytes: number;
+  builtMs: number;
+  builtElapsedMs: number;
+  roots: string[];
+  /** 枚举方式：目前为 directory-walk，USN/MFT 增量尚未接入 */
+  method: string;
+  databasePath: string;
+}
+
+export interface SearchHit {
+  path: string;
+  name: string;
+  ext: string;
+  sizeBytes: number;
+  allocatedBytes: number;
+  createdMs: number;
+  modifiedMs: number;
+  isDir: boolean;
+  volume: string;
+  parent: string;
+}
+
+export interface SearchResponse {
+  query: string;
+  elapsedMs: number;
+  total: number;
+  limit: number;
+  indexed: boolean;
+  hits: SearchHit[];
+}
+
+export async function indexStats(): Promise<IndexStats> {
+  return invoke<IndexStats>("index_stats");
+}
+
+/** 建立索引，返回任务 ID；进度与结果通过 index:// 事件返回。 */
+export async function indexBuild(roots: string[]): Promise<string> {
+  return invoke<string>("index_build", { roots });
+}
+
+export async function indexCancel(taskId: string): Promise<boolean> {
+  return invoke<boolean>("index_cancel", { taskId });
+}
+
+export async function searchFiles(query: string, limit = 200): Promise<SearchResponse> {
+  return invoke<SearchResponse>("search_files", { query, limit });
+}
+
+export function onIndexProgress(handler: (progress: IndexProgress) => void): Promise<UnlistenFn> {
+  return listen<IndexProgress>("index://progress", (event) => handler(event.payload));
+}
+
+export function onIndexDone(handler: (result: IndexBuildResult) => void): Promise<UnlistenFn> {
+  return listen<IndexBuildResult>("index://done", (event) => handler(event.payload));
+}

@@ -42,6 +42,10 @@ impl ScanControl {
     pub(crate) fn paused_now(&self) -> bool {
         self.paused.load(Ordering::Relaxed)
     }
+
+    pub(crate) fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
 }
 
 /// 生成任务 ID，扫描与分析共用同一注册表。

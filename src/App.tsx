@@ -13,6 +13,7 @@ import {
 } from "@/motion";
 import Overview from "@/pages/Overview";
 import Files from "@/pages/Files";
+import SearchPage from "@/pages/Search";
 import AIAssistant from "@/pages/AIAssistant";
 import ActivityPage from "@/pages/Activity";
 import Categories from "@/pages/Categories";
@@ -32,6 +33,8 @@ function Page({ route }: { route: string }) {
       return <AIAssistant />;
     case "files":
       return <Files />;
+    case "search":
+      return <SearchPage />;
     case "activity":
       return <ActivityPage />;
     case "categories":
@@ -162,7 +165,7 @@ export default function App() {
         <Sidebar />
         <div className="flex min-w-0 flex-1 flex-col">
           <Toolbar />
-          <main ref={scrollRef} className="scroll-thin min-h-0 flex-1 overflow-y-auto">
+          <main ref={scrollRef} className="scroll-thin min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
             <div className="mx-auto w-full max-w-[1480px] px-5 py-5 xl:px-6">
               <div ref={pageRef}>
                 <Page route={route} />

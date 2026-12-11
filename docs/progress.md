@@ -1,6 +1,6 @@
 # 开发进度
 
-> 最后更新：2026-12-11 · v0.5.0
+> 最后更新：2026-12-11 · v0.6.0（阶段四已完成，阶段五待开始）
 > 每次完成功能/修复后更新本文件，并与代码一起提交。
 
 ## 仓库
@@ -36,8 +36,25 @@
 | P17 | V0.6.0 阶段一：移除生产环境演示数据 | 已完成（typecheck / test / build / 浏览器冒烟通过） |
 | P18 | V0.6.0 阶段二：真实设备、文件浏览与容量统计 | 已完成（真实窗口：设备列表与真实目录已验证；写操作待人工点击验收） |
 | P19 | V0.6.0 阶段三：真实空间分析与文件分类 | 已完成（Rust 聚合 + 硬链接去重；typecheck / test / build / cargo test 通过；界面待真实窗口验收） |
+| P20 | V0.6.0 阶段四：FluidSearch 持久化索引与真实搜索 | 已完成（SQLite 索引 + 真实窗口：建索引 / 检索 / 定位 / 取消均已验证） |
 
 ## 近期完成（倒序）
+
+### 2026-12-11 · V0.6.0 阶段四：FluidSearch 持久化索引与真实搜索
+
+- 新增 `src-tauri/src/search_index.rs`：`rusqlite`（bundled）持久化文件名索引，库为 `app_data_dir()/fluidsearch.db`（本机实测 `C:\Users\<用户>\AppData\Roaming\app.filemind.desktop\fluidsearch.db`，`journal_mode=WAL`）；表 `files(path 主键, name, name_lower, ext, size, allocated, created_ms, modified_ms, is_dir, volume, parent, root)` + `meta(key, value)`，索引 `idx_files_name_lower`、`idx_files_root`。
+- 命令：`index_build(roots)` / `index_cancel(taskId)` / `index_stats()` / `search_files(query, limit)`，事件 `index://progress`（每 150ms）/ `index://done`；取消复用 `scan.rs` 的 `ScanRegistry` + `ScanControl`（新增 `cancel()`），前端不直接 `invoke`。
+- 枚举方式如实标注为 `directory-walk`（栈式目录遍历，跳过 `$RECYCLE.BIN` / `Recycler` / `System Volume Information` 与重解析点）；USN / MFT 快路径留待阶段五，界面明确写「目录遍历（USN 增量索引尚未接入）」。
+- 重建幂等：每个 root 先 `DELETE FROM files WHERE root = ?1` 再写入；每 1000 行一个事务，错误上限 30 条。
+- 检索：`%` / `_` / `\` 反斜杠转义后 `LIKE ... ESCAPE '\'`，排序「完全一致 → 前缀 → 包含」再「目录优先、修改时间倒序」；`limit` 默认 200、上限 500，返回真实 `elapsedMs` 与 `indexed`。
+- 统计与检索改用只读连接（`SQLITE_OPEN_READ_ONLY`，不再执行建表 / `PRAGMA journal_mode`）：实测在**建索引写入进行中**也能读到最新统计与进度（896 MB 库 + 602 MB WAL 并存时读取不阻塞），不再与写连接争抢 WAL 锁。
+- 统计读取提速：`index_build` 结束时把 `files_count` / `dirs_count` 写入 `meta`，`collect_stats` 优先读这两个键；旧库缺少这两个键时回退 `COUNT(*)` 全表扫描（向后兼容，1.41M 行约 6–8 秒），重建索引后统计读取立即返回，不再对 898 MB 表做两次全表计数。
+- 前端：新增 `src/services/search.ts`、`src/store/search.ts`（单例订阅两个事件、按 taskId 过滤、`isDesktop` 守卫、建索引期间防重入）、`src/pages/Search.tsx`（索引状态徽标 / 建立 / 取消 / 进度 / 5 项统计 / 结果表 / 打开 / 定位 / 三种空态），`navigation.ts` 新增「全局搜索」路由，`App.tsx` 接入页面并给主内容区加 `overflow-x-hidden` 消除页面级横向滚动条。
+- 读取状态占位：统计读取期间徽标显示「读取索引状态…」、内容区显示「正在读取索引状态…」，并禁用「建立索引」按钮，避免把「正在读取」误渲染成「未建立索引」而诱导用户重复建索引。
+- 真实窗口验证（pid 28912，真实 Tauri 窗口）：全盘 C: / D: / E: 建立索引完成，**1,414,583 个文件 / 232,794 个目录 / 896 MB / 枚举耗时 1,369,107 ms（约 22.8 分钟）**；检索 `report` → 2543 项、显示 200 条、2149 ms；检索 `AGENTS.md` → 164 项、836 ms，命中含 `E:\新项目` 真实文件，大小 / 修改时间正确；点击「在资源管理器中定位」已由 Explorer 打开 `E:\新项目`；点击「取消索引」后按钮回到「重建索引」，显示「索引已取消 · 文件 0 个 · 目录 0 个 · 耗时 24,861 ms」，随后统计如实变为「索引不完整」并显示剩余 408,369 文件 / 53,717 目录（D: / E: 部分保留，C: 已按 root 清空）。
+- 真实窗口二次验证（重启后 pid 7288，2026-12-11 13:57 完成的一次完整重建）：打开「全局搜索」首屏先显示「读取索引状态… / 正在读取索引状态…」（旧库无 `meta` 计数，走 `COUNT(*)` 回退），约 8 秒后变为「索引可用 / 1,415,148 文件 / 232,897 目录 / 898 MB / 建立时间 2026/12/11 13:57 / 枚举耗时 631,952 ms / 枚举方式＝目录遍历（USN 增量索引尚未接入）/ 索引范围 C:\ · D:\ · E:\」。说明重启后统计仍来自真实库，占位修复避免了误显示「未建立索引」。
+- 已知代价（如实记录，未做美化）：`directory-walk` 全盘索引体积约 896–898 MB（1.4M 行约 1 KB/行），枚举期间持续写入使 C: 使用率由 68% 升到 69%；完整重建需要约 23 分钟（第二次完整重建实测 631,952 ms），属阶段五 USN/MFT 快路径要解决的问题。
+- 验证：`cargo check` 通过；`cargo test --lib` 11 passed（新增 `build_index_is_idempotent_and_searchable`，临时目录 `%LOCALAPPDATA%\Temp\FileMindIndexTest-*`，结束后删除）；`npm run typecheck`、`npm run test`（34 tests）、`npm run build` 通过。
 
 ### 2026-12-11 · V0.6.0 阶段三：真实空间分析与文件分类
 
@@ -191,6 +208,9 @@
 | AI 本地优先 / 缓存 / 额度 / 脱敏（V0.4.0 浏览器验证） | 通过（控制台无错误；真实模型调用待用户凭据验证） |
 | `cargo test --lib cleanup::`（V0.5.0） | 通过（4 tests；仅使用 `%TEMP%\FileMindCleanupTest-*` 临时目录） |
 | `cargo test --lib`（V0.6.0 阶段三） | 通过（10 tests；含硬链接去重与分类聚合，目录为 `%TEMP%\FileMindAnalysisTest-*`） |
+| `cargo test --lib`（V0.6.0 阶段四） | 通过（11 tests；新增索引幂等 / 精确 / 前缀 / 包含 / 目录命中 / `%` 非通配符，目录为 `%TEMP%\FileMindIndexTest-*`） |
+| 全局搜索真实窗口（V0.6.0 阶段四） | 通过：全盘索引 1,414,583 文件 / 232,794 目录 / 896 MB / 枚举 1,369,107 ms；`report` 2543 项 2149 ms；`AGENTS.md` 164 项 836 ms 并命中 `E:\新项目`；「在资源管理器中定位」已打开 `E:\新项目`；取消索引后按钮与统计如实回退（索引不完整 408,369 文件） |
+| 全局搜索重启后读取统计（V0.6.0 阶段四） | 通过：13:57 重建库（1,415,148 文件 / 232,897 目录 / 898 MB / 631,952 ms）重启后先显示「读取索引状态…」，约 8 秒后显示「索引可用」与上述真实统计；旧库无 `meta` 计数时走 `COUNT(*)` 回退 |
 | release 构建与打包（V0.5.0） | 通过：`filemind.exe` 与 `FileMind_0.5.0_x64-setup.exe`（3.23 MiB，NSIS/x64） |
 | 远程 CI（`0c0be43`） | 通过：Typecheck/Build/Test 40s + Rust compile check 4m58s（Windows 运行器） |
 | 真实清理界面（V0.5.0） | 待验证（需在真实 Tauri 窗口用临时目录人工走一遍；未使用用户真实文件） |
@@ -201,6 +221,6 @@
 2. 支持预览中逐文件取消勾选（当前粒度为缓存位置根目录），并补充隔离区容量上限与自动清理策略。
 3. 用有效的服务商凭据在真实 Tauri 窗口完成端到端对话验证，并补充流式输出。
 4. 将同类文件聚合问题合并为单次批量请求，减少重复上下文开销。
-5. 引入持久化索引数据库，支持增量扫描与跨会话统计。
+5. 阶段五：接入 USN（`FSCTL_ENUM_USN_DATA`）/ MFT 快路径与 `ReadDirectoryChangesW` 增量索引，替代 `directory-walk` 的全盘重建（当前 1.4M 行约 896 MB、完整重建约 23 分钟）。
 6. 接入 SMART 只读接口，替换磁盘页「尚未接入」项。
 7. 补齐 Windows 发布流水线（签名、版本号、自动构建 EXE）。

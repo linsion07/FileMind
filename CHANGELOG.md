@@ -4,6 +4,27 @@
 
 ## [未发布] - V0.6.0 开发中
 
+### 新增（阶段四：FluidSearch 持久化索引与真实搜索）
+
+- 新增 `src-tauri/src/search_index.rs`：基于 `rusqlite`（bundled SQLite）的持久化文件名索引，库文件位于 `app_data_dir()/fluidsearch.db`，开启 `journal_mode=WAL`；表 `files(path 主键, name, name_lower, ext, size, allocated, created_ms, modified_ms, is_dir, volume, parent, root)` 与 `meta(key, value)`，并对 `name_lower`、`root` 建索引。
+- 索引命令：`index_build(roots)` / `index_cancel(taskID)` / `index_stats()` / `search_files(query, limit)`；进度事件 `index://progress`、完成事件 `index://done`，取消复用 `scan.rs` 的 `ScanRegistry` + `ScanControl`，前端不直接调用 `invoke`。
+- 枚举方式如实标注为 `directory-walk`（栈式遍历，跳过 `$RECYCLE.BIN` / `Recycler` / `System Volume Information` 与重解析点），USN / MFT 快路径留待阶段五；每 1000 行一个 `INSERT OR REPLACE` 事务，错误上限 30 条，每 150ms 推送一次进度。
+- 重建幂等：每次建索引先按 `root` 删除旧行再写入，重复建立不会产生重复记录。
+- 检索：关键词按 `%` / `_` 字面量转义后 LIKE 匹配，命中排序为「完全一致 → 前缀 → 包含」，再按「目录优先、修改时间倒序」；`limit` 默认 200、上限 500，返回真实 `elapsedMs` 与 `indexed` 状态。
+- 新增 `src/services/search.ts`（`indexStats` / `indexBuild` / `indexCancel` / `searchFiles` / `onIndexProgress` / `onIndexDone`）与 `src/store/search.ts`（`stats` / `building` / `progress` / `buildResult` / `query` / `response` / `searching` / `error`，单例订阅两个事件，全部经 `isDesktop` 守卫）。
+- 新增 `src/pages/Search.tsx` 全局搜索页：索引状态徽标（可用 / 未建立 / 不完整）、建立 / 取消索引、进度条（文件数 / 目录数 / 当前路径）、5 项索引统计（文件数 / 目录数 / 索引大小 / 建立时间 / 枚举耗时）、结果表（文件名 / 所在位置 / 大小 / 修改时间 / 打开 / 定位），空态区分「尚未建立索引」「索引中没有匹配项」「输入关键词开始检索」。
+- `src/navigation.ts` 新增 `search` 路由（工作空间分组「全局搜索」），`App.tsx` 接入页面。
+- 新增 Rust 单元测试 `build_index_is_idempotent_and_searchable`：在 `%LOCALAPPDATA%\Temp\FileMindIndexTest-*` 临时目录验证文件 / 目录入库、精确 / 前缀 / 包含匹配、目录可命中、`%` 不作通配符、重建索引不产生重复行，结束后删除临时目录。
+
+### 变更（阶段四）
+
+- 索引统计与检索改用只读连接（`SQLITE_OPEN_READ_ONLY`，不再执行建表与 `PRAGMA journal_mode`）：实测建索引写入进行中（896 MB 库 + 602 MB WAL）也能读到最新统计，不再与写连接争抢 WAL 锁。
+- 建索引结束时把 `files_count` / `dirs_count` 写入 `meta`，`index_stats` 优先读取这两个计数，不再对 1.41M 行（约 898 MB）的表做两次 `COUNT(*)`；旧库缺少这两个键时自动回退 `COUNT(*)`，重建索引后生效。
+- 全局搜索页新增读取状态占位：统计读取期间徽标显示「读取索引状态…」、内容区显示「正在读取索引状态…」并禁用「建立索引」，避免把「正在读取」误显示为「未建立索引」。
+- 主内容区增加 `overflow-x-hidden`，消除页面级横向滚动条（内容超宽时由表格自身的 `overflow-auto` 容器滚动）。
+- 全局搜索页在建立索引期间禁用空状态中的「建立索引」按钮，避免重复触发。
+- 真实窗口复验：重启后打开全局搜索，13:57 重建的索引库显示「索引可用 / 1,415,148 文件 / 232,897 目录 / 898 MB / 枚举耗时 631,952 ms / 索引范围 C:\ · D:\ · E:\」，枚举方式如实标注目录遍历。
+
 ### 新增（阶段三：真实空间分析与文件分类）
 
 - 新增 `src-tauri/src/analysis.rs`：`analyze_directory(root)` 在 Rust 后端单次遍历完成聚合，返回顶层子项（逻辑大小 / 实际占用 / 文件数 / 目录数）、扩展名分类统计（含每类前 5 个扩展名）、目录层级占用、最大 100 个文件与未识别文件（最大 50 个），全部字段 camelCase 序列化。

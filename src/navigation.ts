@@ -8,6 +8,7 @@ import {
   HelpCircle,
   Network,
   PieChart,
+  Search,
   Server,
   Settings,
   Shapes,
@@ -22,6 +23,7 @@ export type StaticRouteId =
   | "overview"
   | "assistant"
   | "files"
+  | "search"
   | "activity"
   | "categories"
   | "cache"
@@ -57,6 +59,7 @@ export const staticNavGroups: NavGroup[] = [
       { id: "overview", label: "存储概览", icon: Gauge },
       { id: "assistant", label: "AI 助手", icon: Sparkles },
       { id: "files", label: "文件管理", icon: FolderClosed },
+      { id: "search", label: "全局搜索", icon: Search },
       { id: "activity", label: "文件动态", icon: Activity },
     ],
   },
@@ -137,6 +140,12 @@ export const staticRouteMeta: Record<StaticRouteId, RouteMeta> = {
     subtitle: "浏览、检索并整理本机与远程存储中的文件。",
     group: "工作空间",
     icon: FolderClosed,
+  },
+  search: {
+    title: "全局搜索",
+    subtitle: "在 FluidSearch 本地索引中按文件名检索整机文件。",
+    group: "工作空间",
+    icon: Search,
   },
   activity: {
     title: "文件动态",

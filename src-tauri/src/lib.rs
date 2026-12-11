@@ -5,6 +5,7 @@ mod disks;
 mod fileops;
 mod fs_browse;
 mod scan;
+mod search_index;
 
 use ai::AiRegistry;
 use scan::ScanRegistry;
@@ -43,7 +44,11 @@ pub fn run() {
             cleanup::cleanup_batches,
             cleanup::cleanup_restore,
             cleanup::cleanup_purge,
-            cleanup::cleanup_trash_paths
+            cleanup::cleanup_trash_paths,
+            search_index::index_build,
+            search_index::index_cancel,
+            search_index::index_stats,
+            search_index::search_files
         ])
         .run(tauri::generate_context!())
         .expect("error while running FileMind");
