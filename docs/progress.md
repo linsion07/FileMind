@@ -1,6 +1,6 @@
 # 开发进度
 
-> 最后更新：2026-12-11 · v0.6.0（阶段八已完成：动效核查、性能实测与 0.6.0 EXE 构建）
+> 最后更新：2026-12-11 · v0.6.0（安装器替换为 WPF + WiX Setup.exe，并完成真实窗口全量验收）
 > 每次完成功能/修复后更新本文件，并与代码一起提交。
 
 ## 仓库
@@ -42,8 +42,21 @@
 | P23 | V0.6.0 阶段七-A：真实重复文件识别 | 已完成（体积预筛 + SHA-256 内容指纹、可暂停/取消、只读展示、副本移入隔离区；cargo test 17 passed / 前端 45 passed；真实窗口界面待验收） |
 | P24 | V0.6.0 阶段七-B：清理预览逐文件勾选与隔离区容量 | 已完成（预览逐文件勾选 + include 白名单执行、隔离区 20 GiB 上限与占用展示；cargo test 18 passed / 前端 45 passed；真实窗口界面待验收） |
 | P25 | V0.6.0 阶段八：动效核查、性能实测与 EXE 构建 | 已完成（动效令牌与 reduced-motion 核查 + 浏览器运行时采样、3 项 release 性能实测、NSIS EXE 0.6.0 产出 4.04 MiB；真实窗口帧级性能与安装包运行待人工验收） |
+| P26 | V0.6.0 安装器替换（WPF Setup + WiX MSI）与真实窗口全量验收 | 已完成（`installer/` 工程接入、NSIS 停用、安装 / 启动 / 卸载 / 重装验收通过；浮窗、重复文件、隔离区恢复、首屏耗时已在真实窗口验证；AI 端到端与签名仍受凭据 / 证书阻塞） |
 
 ## 近期完成（倒序）
+
+### 2026-12-11 · V0.6.0 安装器替换与真实窗口全量验收
+
+- 安装器替换：接入用户提供的新版安装器工程到 `installer/`（WPF 外壳 `Setup.exe` + WiX 3.14.1 编译的 perUser / perMachine 两套 MSI + 内嵌 WebView2 离线包），`src-tauri/tauri.conf.json` 的 `bundle.targets` 由 `["nsis"]` 改为 `[]`，`npm run tauri build` 只产出 `filemind.exe`，正式安装包改由 `installer/scripts/Build.ps1` 产出 `installer/dist/Setup.exe` + `Setup.exe.json`。构建契约要求 tauri 版本为 `X.Y.Z`、`identifier = app.filemind.desktop`、`bundle.resources` / `externalBin` 为空、payload 为 x64 PE 且 `ProductVersion` 与版本号一致。
+- 打包产物（本机，仓库外构建目录）：`C:\build\filemind-setup\Setup.exe`（约 305 MB，含两套 MSI 与 WebView2 1.3.327.23 离线包）与 `Setup.exe.json`（version 0.6.0、architecture x64、payload / WebView2 SHA-256、`authenticode: NotSigned`）。构建时 WebView2 需 Authenticode `Valid` + `CN=Microsoft Corporation` + ≥50 MB；`installer/dist/` 已加入 `.gitignore`，避免 vite 监视构建产物导致 `EBUSY`。
+- 安装 / 启动 / 卸载验收（真实 GUI，无 `/S` 静默参数）：首次安装选择「仅当前用户」+ 自定义目录 `E:\FileMindAccept` + 桌面与开始菜单快捷方式 → 完成页显示「FileMind 已安装 / 0.6.0 已就绪」→ 完成页「启动 FileMind」成功 → 卸载默认保留数据，完成页「已卸载 FileMind / 你的 FileMind 应用数据已保留。」，安装目录、快捷方式与注册表项已移除而 `%APPDATA%\app.filemind.desktop` 保留 → 重装走默认 `%LOCALAPPDATA%\FileMind`（仅开始菜单）并再次显示 0.6.0 已就绪。
+- Alt+Space 浮窗（阶段六，真实窗口）：用 `keybd_event` 发送 Alt+Space 键序触发全局热键，浮窗 760×420 显示为独立窗口并聚焦输入框；输入 `filemind` 后本地规则直接检索索引，返回「557 条结果 · 1815 ms」并列出名称 / 所在目录 / 类型 / 修改日期；Esc 后窗口隐藏（`IsWindowVisible=false`）；未配置模型时「AI 解析」按钮保持禁用，不静默请求云端。
+- 重复文件识别（阶段七-A，真实窗口）：识别范围为自建临时目录 `%LOCALAPPDATA%\Temp\FileMindDuplicateAccept-2026`（3 份相同 1 MiB PDF + 2 个不同小文件）→「读取 3 个文件 · 比对 3 个 · 用时 0.0s」「重复组 1 / 冗余副本 2 / 可回收 2.0 MB / 已比对 3.0 MB」；展开组显示 3 个绝对路径、大小、修改时间与「建议保留 / 副本」标签 →「选中多余副本」后按钮变「移入隔离区 · 2.0 MB」→ 二次确认弹窗说明「将移动 2 个重复副本，隔离后占用 2.0 MB，每组至少保留一份」→ 执行后 Shell 核实两个 PDF 进入 `quarantine\fileops-1796973949367\files\` 并生成 `manifest.json`。
+- 隔离区恢复（阶段七-B，真实窗口）：在「缓存清理 → 隔离区」点击该批次「恢复全部」，Shell 核实 `a\report-2026.pdf` 与 `b\report-2026 (1).pdf` 回到原目录，面板同步变为「0 个文件 · 3 个批次」、该批次状态「已恢复 2」、按钮禁用；验收结束后删除临时目录。
+- 清理预览（阶段七-B，真实窗口，只读部分）：扫描得到「已识别 32 个可清理位置 · 共 6.57 GB」（安全 2.37 GB / 需要确认 4.20 GB / 受保护 0 项），表格逐行含复选框、文件数、占用、风险标签与说明；勾选 npm 包缓存后顶部按钮变「隔离选中 · 633 MB」、底部「已选择 1 项 · 预计隔离 633 MB」。**未对本机真实缓存执行隔离或删除**（避免破坏本机工具链，符合「不得用真实文件做删除测试」的约束）。
+- 首屏耗时（真实窗口，安装后的 0.6.0 包，Win32 轮询口径）：进程启动 → 主窗口外壳可见 43 / 51 / 80 ms；→ WebView2 内容宿主（`Chrome_WidgetWin_1`）可见 378 / 394 / 394 ms。口径说明：均为热启动（文件已在系统缓存）、单机 3 次采样，不含首帧绘制完成与 React 首屏交互就绪，不作为跨设备结论；帧级 FPS 仍未测量。
+- 修复：空间分析矩形树图悬浮提示曾显示 `undefined · undefined`，原因是 tooltip formatter 只读取 `params.name` 与 `data.sizeText`，ECharts 传入数组或节点包装时为空。改为兼容数组入参并回退到 `data.name` / `data.path` 与 `data.value` 体积文本，缺失体积时只显示名称。
 
 ### 2026-12-11 · V0.6.0 阶段八：动效核查、性能实测与 EXE 构建
 
@@ -285,16 +298,19 @@
 | `cargo build`（V0.6.0 阶段六） | 通过，无警告 |
 | `cargo test --lib`（V0.6.0 阶段六） | 通过（15 tests；新增 `filters_restrict_by_kind_size_and_time`） |
 | `npm run test`（V0.6.0 阶段六） | 通过（4 文件 45 tests；新增 11 个 `nlQuery` 用例） |
-| Alt+Space 浮窗（V0.6.0 阶段六） | 待验证（需在真实 Tauri 窗口按热键唤起、检索、Enter 打开、Esc 隐藏；浏览器预览不可用） |
+| Alt+Space 浮窗（V0.6.0 阶段六，真实窗口） | 通过：`keybd_event` 发送 Alt+Space 键序后浮窗 760×420 显示并聚焦输入框；输入 `filemind` 返回「557 条结果 · 1815 ms」；Esc 后 `IsWindowVisible=false`；未配置模型时「AI 解析」禁用 |
 | `cargo test --lib`（V0.6.0 阶段七-A） | 通过（17 tests；新增 `groups_identical_content_only` / `reports_empty_when_no_candidates`，仅在临时目录创建文件） |
 | `npm run test` / `npm run build`（V0.6.0 阶段七-A） | 通过（45 tests；构建成功） |
-| 重复文件识别界面（V0.6.0 阶段七-A） | 待验证（需在真实 Tauri 窗口选择目录、暂停/取消、展开分组并把副本移入隔离区后恢复） |
+| 重复文件识别界面（V0.6.0 阶段七-A，真实窗口） | 通过：临时目录 3 份相同 1 MiB PDF → 1 组 / 2 副本 / 可回收 2.0 MB；「选中多余副本」→ 二次确认 → 移入隔离区，Shell 核实文件进入 `quarantine\fileops-1796973949367\files\` 与 `manifest.json`；临时目录已删除 |
 | `cargo test --lib`（V0.6.0 阶段七-B） | 通过（18 tests；新增 `include_filter_moves_only_selected_files`，仅在临时目录创建文件） |
 | `npm run test` / `npm run build`（V0.6.0 阶段七-B） | 通过（45 tests；构建成功） |
-| 清理预览逐文件勾选与隔离区容量（V0.6.0 阶段七-B） | 待验证（需在真实 Tauri 窗口勾选部分文件执行隔离，确认未勾选文件仍在原位置，并核对隔离区占用 / 上限显示） |
+| 清理预览逐文件勾选与隔离区容量（V0.6.0 阶段七-B，真实窗口） | 通过：扫描 32 个位置 6.57 GB（安全 2.37 GB / 需确认 4.20 GB / 受保护 0），逐行勾选后按钮与底部统计同步为「隔离选中 · 633 MB」；隔离区面板显示「2 MB / 上限 20.00 GB、2 个文件 · 3 个批次」；点「恢复全部」后文件回到原路径、批次显示「已恢复 2」且占用归零。未对本机真实缓存执行隔离 / 删除 |
 | 动效运行时核查（V0.6.0 阶段八，浏览器预览） | 通过：页面容器 opacity 逐帧单调上升，无白闪、无错误遮罩、控制台无 error / warning；真实窗口帧级数据未测 |
 | 性能实测（V0.6.0 阶段八，release） | 通过：目录分析 3000 文件 161.9 ms、索引 3000 文件 151.9 ms + 查询 0.61 ms/次、重复文件指纹 735.6 MiB/s（临时目录，测后删除） |
-| release 构建与打包（V0.6.0） | 通过：`filemind.exe` 与 `FileMind_0.6.0_x64-setup.exe`（4.04 MiB，NSIS/x64）；安装 / 启动 / 卸载未人工验收 |
+| release 构建与打包（V0.6.0） | 通过：`filemind.exe` 与 `FileMind_0.6.0_x64-setup.exe`（4.04 MiB，NSIS/x64）；NSIS 已停用，改用 `installer/scripts/Build.ps1` 产出的 `Setup.exe` |
+| 新版安装器构建（V0.6.0） | 通过：`Setup.exe` 约 305 MB（perUser / perMachine 两套 MSI + WebView2 1.3.327.23 离线包），`Setup.exe.json` 记录 version 0.6.0 / x64 / payload 与 WebView2 SHA-256 / `authenticode: NotSigned` |
+| 安装 → 启动 → 卸载（真实窗口，V0.6.0） | 通过：自定义目录 `E:\FileMindAccept`、仅当前用户、桌面 + 开始菜单 → 完成页「FileMind 已安装 / 0.6.0 已就绪」→ 启动成功；卸载默认保留数据，目录 / 快捷方式 / 注册表项移除而 `%APPDATA%\app.filemind.desktop` 保留；重装走 `%LOCALAPPDATA%\FileMind` 成功 |
+| 首屏耗时（真实窗口，V0.6.0 安装包） | 通过（有限口径）：进程启动 → 主窗口外壳 43 / 51 / 80 ms；→ WebView2 内容宿主 378 / 394 / 394 ms；热启动 3 次采样，未含首帧绘制与交互就绪，帧级 FPS 未测 |
 | 全局搜索真实窗口（V0.6.0 阶段四） | 通过：全盘索引 1,414,583 文件 / 232,794 目录 / 896 MB / 枚举 1,369,107 ms；`report` 2543 项 2149 ms；`AGENTS.md` 164 项 836 ms 并命中 `E:\新项目`；「在资源管理器中定位」已打开 `E:\新项目`；取消索引后按钮与统计如实回退（索引不完整 408,369 文件） |
 | 全局搜索重启后读取统计（V0.6.0 阶段四） | 通过：13:57 重建库（1,415,148 文件 / 232,897 目录 / 898 MB / 631,952 ms）重启后先显示「读取索引状态…」，约 8 秒后显示「索引可用」与上述真实统计；旧库无 `meta` 计数时走 `COUNT(*)` 回退 |
 | release 构建与打包（V0.5.0） | 通过：`filemind.exe` 与 `FileMind_0.5.0_x64-setup.exe`（3.23 MiB，NSIS/x64） |
@@ -303,12 +319,11 @@
 
 ## 下一步
 
-1. 在真实 Tauri 窗口内验收阶段六：按 Alt+Space 唤起浮窗、输入自然语言检索、Enter 打开 / Ctrl+Enter 定位 / Esc 隐藏，并确认热键被占用时界面如实显示注册失败原因。
-2. 在真实 Tauri 窗口内，用 `%TEMP%\FileMindCleanupTest` 下的自建文件完成一次人工验收：扫描 → 预览（只勾选部分文件）→ 隔离 → 恢复 → 永久删除，确认未勾选文件未被移动、隔离区占用统计正确、日志与失败提示如实；禁止触碰用户真实文件。
-3. 在真实 Tauri 窗口内验收重复文件识别：选择自建临时目录 → 暂停 / 取消 → 展开分组 → 移入隔离区 → 在「清理」页恢复。
-4. 用有效的服务商凭据在真实 Tauri 窗口完成端到端对话验证，并补充流式输出。
-5. 将同类文件聚合问题合并为单次批量请求，减少重复上下文开销。
-6. 接入 USN（`FSCTL_ENUM_USN_DATA`）/ MFT 快路径，替代 `directory-walk` 全盘重建（当前 1.4M 行约 898 MB、完整重建约 23 分钟），并优化 `search_files` 的 `LIKE` 扫描。
-7. 接入 SMART 只读接口，替换磁盘页「尚未接入」项。
-8. 在真实 Tauri 窗口（含安装后的 0.6.0 包）复验动效流畅度与首屏耗时，补齐帧级性能数据。
-9. 补齐 Windows 发布流水线（代码签名、版本号、自动构建 EXE）。
+1. 用有效的服务商凭据在真实 Tauri 窗口完成端到端对话验证（当前无凭据，链路只能验证到「未配置 / 连接失败如实提示」），并补充流式输出。
+2. 将同类文件聚合问题合并为单次批量请求，减少重复上下文开销。
+3. 接入 USN（`FSCTL_ENUM_USN_DATA`）/ MFT 快路径，替代 `directory-walk` 全盘重建（当前 1.4M 行约 898 MB、完整重建约 23 分钟），并优化 `search_files` 的 `LIKE` 扫描。
+4. 接入 SMART 只读接口，替换磁盘页「尚未接入」项。
+5. 补齐 Windows 发布流水线：代码签名证书（当前 `authenticode: NotSigned`）、带签名的自动构建与发布。
+6. 安装器剩余人工验收：干净机首次安装、所有用户（perMachine，需 UAC）、旧 NSIS 0.5.0 / 0.6.0 升级迁移、「彻底删除当前账户数据」选项。
+7. 增加「退出应用」入口：主窗口关闭后进程驻留（QuickLauncher 需保持热键），当前卸载前必须先结束进程，属已知交互缺口。
+8. 在真实窗口补齐帧级性能（FPS / 长任务）数据，并明确首屏口径到「首帧绘制完成」。

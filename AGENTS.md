@@ -22,7 +22,8 @@
 | 生产构建 | `npm run build` |
 | 单元测试 | `npm run test` |
 | 桌面窗口 | `npm run tauri dev`（需 Rust + MSVC + WebView2） |
-| 桌面打包 | `npm run tauri build` → `src-tauri/target/release/bundle/nsis/*.exe` |
+| 桌面可执行文件 | `npm run tauri build` → `src-tauri/target/release/filemind.exe`（`bundle.targets` 为空，不再产出 NSIS） |
+| 桌面安装包 | `./installer/scripts/Build.ps1 -FileMindRoot . -WixBin <wix314> -BuildApp` → `installer/dist/Setup.exe` + `Setup.exe.json` |
 
 提交前必须至少通过 `npm run typecheck` 与 `npm run build`；涉及 `src/lib`、`src/components/ui` 的改动还需通过 `npm run test`。
 
@@ -119,12 +120,16 @@ chore(ci): 增加类型检查与构建流水线
 ## 7. 当前已知限制
 
 - 本机已具备 Rust 1.100.1 + VS 2022 Build Tools + WebView2，`npm run tauri dev` 可运行并完成真实窗口验证；CI 仍只执行 `cargo check`，但其 `rust` job 必须运行在 `windows-latest`（后端调用 `windows` crate 与 `std::os::windows`，Linux 无法编译）。
-- 真实能力清单：卷枚举（含总线 / 介质类型）、单层目录浏览、目录扫描（进度/暂停/取消/错误跳过）；文件打开 / 定位 / 重命名 / 新建文件夹 / 复制 / 移动 / 移入隔离区；AI 模型列表、连接测试、对话与取消、凭据读写（OpenAI / OpenAI Compatible / Anthropic / Gemini / Ollama）；AI 助手本地优先判定、缓存、用量与额度；缓存位置扫描、清理预览、隔离、恢复与永久删除（Rust）。SMART、索引数据库、分类与重复文件整理尚未接入。
+- 真实能力清单：卷枚举（含总线 / 介质类型）、单层目录浏览、目录扫描（进度/暂停/取消/错误跳过）；文件打开 / 定位 / 重命名 / 新建文件夹 / 复制 / 移动 / 移入隔离区；AI 模型列表、连接测试、对话与取消、凭据读写（OpenAI / OpenAI Compatible / Anthropic / Gemini / Ollama）；AI 助手本地优先判定、缓存、用量与额度；缓存位置扫描、清理预览、隔离、恢复与永久删除（Rust）；全局索引与查询、智能分类、空间分析、重复文件识别、Alt+Space 浮窗。SMART 与 NAS 尚未接入。
 - 设备介质 / 总线识别依赖 `IOCTL_STORAGE_QUERY_PROPERTY`：非管理员或权限受限时会被拒绝，此时一律显示「介质未知 / 总线未知」，禁止推断；文件删除当前只支持文件，文件夹删除会被拒绝并提示。
 - 文件操作的界面级验收（重命名、新建、复制 / 移动、移入隔离区与恢复）需在真实 Tauri 窗口执行，未验收前文档不得宣称已通过；自动化测试只允许在 `%LOCALAPPDATA%\Temp\FileMind*Test-*` 临时目录执行。
-- 清理界面尚未在真实 Tauri 窗口完成人工端到端验收（Rust 单测已在临时目录通过），文档不得据此宣称界面级验收通过；隔离区位于应用数据目录而非 Windows 回收站，删除隔离副本前需保留 `manifest.json`。
+- 清理与重复文件的界面级链路已在真实 Tauri 窗口用 `%LOCALAPPDATA%\Temp\FileMind*Test-*` 临时目录验收（预览 / 勾选 / 隔离 / 恢复），但**未对本机真实缓存执行隔离或删除**；隔离区位于应用数据目录而非 Windows 回收站，删除隔离副本前需保留 `manifest.json`。
 - AI 真实对话尚未用有效凭据在 Tauri 窗口完成端到端验证；不支持流式输出，对话为单轮且不发送历史正文；同类问题聚合目前只在前端分组展示，未合并为批量请求。
 - `reqwest` 必须保持 `default-features = false` + `native-tls`（默认 rustls 需要 NASM，本机不可用）；`cargo` 未在 PATH，需使用 `$env:USERPROFILE\.cargo\bin\cargo.exe`。
 - 模型名称与 Model ID 只写经官方文档核实的条目，其余依赖 Models API；目录来源与更新日期见 `src/data/providers.ts`。
 - ECharts 全量包已改为按需注册，若新增图表类型需同步在 `charts.tsx` 中 `echarts.use([...])`。
+- 安装包不再是 Tauri NSIS（`bundle.targets` 已置空），唯一正式安装器是 `installer/` 的 WPF `Setup.exe` + WiX MSI，必须用 `installer/scripts/Build.ps1` 构建；`Setup.exe` 无 `/S` 静默参数，验收只能走 GUI。
+- 安装包当前**未做代码签名**（`Setup.exe.json` 的 `authenticode: NotSigned`）；干净机首次安装、「所有用户」perMachine（需 UAC）、旧 NSIS 0.5.0 / 0.6.0 升级迁移与「彻底删除当前账户数据」选项尚未人工验收，文档不得宣称通过。
+- 关闭主窗口后进程仍驻留（QuickLauncher 需保留 Alt+Space 热键），当前没有「退出应用」入口，卸载或重装前必须先结束 `filemind.exe`。
 - 界面上的设备、容量与统计数据必须来自真实读取；未接入的能力以空状态呈现，不得以图标或文案暗示存在真实设备。
+

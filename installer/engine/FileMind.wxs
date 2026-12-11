@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="$(var.ProductCode)" Name="$(var.DisplayName)" Language="1033" Version="$(var.Version)"
+           Manufacturer="FileMind" UpgradeCode="$(var.UpgradeCode)">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="$(var.Scope)"
+             InstallPrivileges="$(var.Privileges)" Platform="x64" />
+    <MajorUpgrade Schedule="afterInstallExecute" MigrateFeatures="no"
+                  DowngradeErrorMessage="A newer FileMind version is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+    <Icon Id="FileMind.ico" SourceFile="$(var.Icon)" />
+    <Property Id="ARPPRODUCTICON" Value="FileMind.ico" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <Property Id="MSIRESTARTMANAGERCONTROL" Value="DisableShutdown" />
+    <Property Id="INSTALLFOLDER" Secure="yes" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="$(var.BaseFolder)">
+        <Directory Id="INSTALLFOLDER" Name="$(var.FolderName)">
+          <Component Id="Application" Guid="$(var.MainComponent)" Win64="yes">
+            <File Id="FileMindExe" Name="filemind.exe" Source="$(var.Payload)" KeyPath="yes" />
+          </Component>
+          <Component Id="Registration" Guid="$(var.RegistrationComponent)" Win64="yes">
+            <RegistryKey Root="HKMU" Key="$(var.RegistrationKey)">
+              <RegistryValue Name="Path" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+              <RegistryValue Name="Version" Type="string" Value="[ProductVersion]" />
+              <RegistryValue Name="ProductCode" Type="string" Value="[ProductCode]" />
+            </RegistryKey>
+          </Component>
+        </Directory>
+      </Directory>
+      <Directory Id="DesktopFolder">
+        <Component Id="DesktopLink" Guid="$(var.DesktopComponent)" Win64="yes">
+          <Shortcut Id="FileMindDesktop" Name="$(var.DisplayName)" Target="[#FileMindExe]"
+                    WorkingDirectory="INSTALLFOLDER" Icon="FileMind.ico" />
+          <RegistryValue Root="HKMU" Key="$(var.RegistrationKey)" Name="DesktopShortcut"
+                         Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Component Id="StartLink" Guid="$(var.StartComponent)" Win64="yes">
+          <Shortcut Id="FileMindStart" Name="$(var.DisplayName)" Target="[#FileMindExe]"
+                    WorkingDirectory="INSTALLFOLDER" Icon="FileMind.ico" />
+          <RegistryValue Root="HKMU" Key="$(var.RegistrationKey)" Name="StartShortcut"
+                         Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </Directory>
+    <Feature Id="Core" Title="FileMind" Level="1" Absent="disallow">
+      <ComponentRef Id="Application" />
+      <ComponentRef Id="Registration" />
+    </Feature>
+    <Feature Id="Desktop" Title="Desktop shortcut" Level="200">
+      <ComponentRef Id="DesktopLink" />
+    </Feature>
+    <Feature Id="StartMenu" Title="Start menu shortcut" Level="200">
+      <ComponentRef Id="StartLink" />
+    </Feature>
+
+    <?if $(var.TestFault) = yes ?>
+      <Property Id="FMTESTFAIL" Secure="yes" />
+      <CustomAction Id="FailAfterWrite" Script="jscript" Execute="deferred" Return="check">
+        throw new Error("FileMind transaction regression test");
+      </CustomAction>
+      <InstallExecuteSequence>
+        <Custom Action="FailAfterWrite" After="InstallFiles">FMTESTFAIL = "1"</Custom>
+      </InstallExecuteSequence>
+    <?endif ?>
+  </Product>
+</Wix>

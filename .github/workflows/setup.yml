@@ -1,0 +1,42 @@
+name: Build FileMind Setup x64
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Prepare WiX
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'wix314-binaries.zip'
+          curl.exe --fail --location --silent --show-error https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip --output $archive
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne '6AC824E1642D6F7277D0ED7EA09411A508F6116BA6FAE0AA5F2C7DAA2FF43D31') { throw 'WiX archive SHA-256 mismatch.' }
+          Expand-Archive -LiteralPath $archive -DestinationPath (Join-Path $env:RUNNER_TEMP 'wix314')
+      - name: Build Tauri x64 and standalone installer
+        shell: pwsh
+        run: |
+          ./installer/scripts/Build.ps1 -BuildApp -FileMindRoot . -WixBin (Join-Path $env:RUNNER_TEMP 'wix314') -WorkDirectory (Join-Path $env:RUNNER_TEMP 'setup') -ArtifactDirectory installer/dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FileMind-Windows-x64-Setup
+          path: |
+            installer/dist/Setup.exe
+            installer/dist/Setup.exe.json
+          if-no-files-found: error

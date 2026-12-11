@@ -4,6 +4,19 @@
 
 ## [未发布] - V0.6.0 开发中
 
+### 变更（安装器替换为 WPF + WiX Setup.exe）
+
+- 接入新版安装器工程到 `installer/`：WPF 外壳 `Setup.exe`（.NET Framework 4.8，x64）+ WiX 3.14.1 编译的 `User.msi`（仅当前用户）/ `Machine.msi`（所有用户）+ 内嵌 WebView2 离线包；构建入口 `installer/scripts/Build.ps1`（必填 `-FileMindRoot`、`-WixBin`，可选 `-BuildApp`、`-WebView2Installer`、`-SignTool`），产物为 `Setup.exe` 与记录版本 / 架构 / payload 与 WebView2 SHA-256 / 签名状态的 `Setup.exe.json`。
+- `src-tauri/tauri.conf.json` 的 `bundle.targets` 由 `["nsis"]` 改为 `[]`：`npm run tauri build` 现在只产出 `filemind.exe`，正式安装包统一由 `installer/scripts/Build.ps1` 产出，不再同时维护 NSIS 与 MSI 两条安装链路。
+- 构建契约：tauri 版本必须为 `X.Y.Z` 且在 Windows Installer 版本上限内、`identifier = app.filemind.desktop`、`package.json` 版本一致、`bundle.resources` / `externalBin` 为空、payload 必须是 `ProductVersion` 与版本一致的 x64 PE；WebView2 离线包需 Authenticode `Valid` + `CN=Microsoft Corporation` + ≥50 MB。
+- 安装器行为：仅当前用户默认装到 `%LOCALAPPDATA%\FileMind`（所有用户为 `%ProgramFiles%\FileMind`），自定义目录必须是 NTFS 固定盘、为空或不存在、不含目录联接 / 符号链接且不在 Program Files / Windows / 用户配置目录；日志与 MSI 包缓存写入 `%LOCALAPPDATA%\FileMind Setup\`；卸载默认保留应用数据。
+- 新增手动触发工作流 `.github/workflows/setup.yml`（`windows-latest`，校验 WiX SHA-256 后调用 `Build.ps1` 并上传 `installer/dist` 产物）；`installer/dist/` 加入 `.gitignore`，避免构建产物被 vite 监视导致 `EBUSY`。
+- `AGENTS.md` 命令表改用新安装器入口，并在已知限制中记录：安装包未签名、旧 NSIS 版本迁移未验证、所有用户（UAC）与干净机安装未验证、关闭主窗口后进程驻留且无「退出应用」入口。
+
+### 修复（空间分析）
+
+- 矩形树图悬浮提示在部分节点显示 `undefined · undefined`：tooltip formatter 改为兼容 ECharts 传入数组、并从 `data.name` / `data.path` 与 `data.value` 回退取值，体积缺失时只显示名称。
+
 ### 变更（阶段八：动效核查、性能实测与 EXE 构建）
 
 - 版本号统一升到 `0.6.0`（`package.json`、`package-lock.json`、`src-tauri/Cargo.toml`、`src-tauri/tauri.conf.json`、`src/lib/appInfo.ts`）。
