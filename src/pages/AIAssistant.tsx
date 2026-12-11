@@ -5,11 +5,9 @@ import {
   BrainCircuit,
   ChevronRight,
   Copy,
-  Download,
   Eye,
   Gauge,
   MessageSquarePlus,
-  Paperclip,
   RefreshCw,
   Settings2,
   ShieldCheck,
@@ -31,18 +29,9 @@ import {
   Switch,
   TextInput,
 } from "@/components/ui";
-import {
-  cacheItems,
-  chatSessions,
-  devices,
-  duplicateGroups,
-  duplicateTotalGB,
-  quickPrompts,
-  type ChatMessage,
-  type ChatSession,
-} from "@/data/mock";
+import type { ChatMessage, ChatSession } from "@/data/types";
 import { cn } from "@/lib/utils";
-import { formatBytes, formatGB, formatNumber } from "@/lib/format";
+import { formatBytes, formatNumber } from "@/lib/format";
 import {
   LOCAL_INTENT_LABELS,
   classifyLocalIntent,
@@ -83,8 +72,6 @@ const SYSTEM_PROMPT = [
 ].join("\n");
 
 interface ChatEntry extends ChatMessage {
-  /** demo = 内置演示会话，live = 本次运行产生的真实交互 */
-  origin: "demo" | "live";
   /** local = 本地规则，cloud = 云端/本地模型调用，cache = 命中分析缓存 */
   source?: "local" | "cloud" | "cache";
   meta?: string;
@@ -96,6 +83,14 @@ interface ChatEntry extends ChatMessage {
 interface Session extends Omit<ChatSession, "messages"> {
   messages: ChatEntry[];
 }
+
+/** 快捷提示词：只是输入引导文案，不包含任何虚构数值或虚构文件 */
+const quickPrompts = [
+  "我现在的磁盘空间还剩多少？",
+  "哪些缓存可以安全清理？",
+  "帮我检查一下是否存在重复文件",
+  "怎样归档长期不用的文件？",
+];
 
 const PRICE_CURRENCIES: { value: PriceCurrency; label: string }[] = [
   { value: "CNY", label: "人民币 CNY" },
@@ -140,13 +135,8 @@ export default function AIAssistant() {
   const clearUsage = useAiStore((state) => state.clearUsage);
   const clearCache = useAiStore((state) => state.clearCache);
 
-  const [sessions, setSessions] = useState<Session[]>(() =>
-    chatSessions.map((session) => ({
-      ...session,
-      messages: session.messages.map((message) => ({ ...message, origin: "demo" as const })),
-    })),
-  );
-  const [activeId, setActiveId] = useState("chat-1");
+  const [sessions, setSessions] = useState<Session[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [activeRequest, setActiveRequest] = useState<string | null>(null);
@@ -159,7 +149,7 @@ export default function AIAssistant() {
   const requestIdRef = useRef<string | null>(null);
   const cancelledRef = useRef(false);
 
-  const active = sessions.find((session) => session.id === activeId) ?? sessions[0];
+  const active = sessions.find((session) => session.id === activeId) ?? sessions[0] ?? null;
   const binding = findModel(providers, roles[role]);
   const today = localDayKey();
   const todayRecords = usage.filter((record) => record.day === today);
@@ -219,11 +209,11 @@ export default function AIAssistant() {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
   }, [active?.messages.length, busy, activeId]);
 
-  const pushMessage = (entry: Omit<ChatEntry, "id" | "time" | "origin">) => {
-    const message: ChatEntry = { ...entry, id: uid(), time: nowTime(), origin: "live" };
+  const pushMessage = (entry: Omit<ChatEntry, "id" | "time">, sessionId: string) => {
+    const message: ChatEntry = { ...entry, id: uid(), time: nowTime() };
     setSessions((prev) =>
       prev.map((session) =>
-        session.id === activeId
+        session.id === sessionId
           ? {
               ...session,
               title: session.messages.length === 0 ? message.content.slice(0, 18) : session.title,
@@ -234,6 +224,20 @@ export default function AIAssistant() {
           : session,
       ),
     );
+  };
+
+  /** 新建会话；对话列表默认是空的，首条消息会创建对应会话 */
+  const startSession = (firstMessage?: string) => {
+    const session: Session = {
+      id: `chat-${Date.now()}`,
+      title: firstMessage ? firstMessage.slice(0, 18) : "新的分析",
+      preview: firstMessage ? firstMessage.slice(0, 40) : "尚未开始对话",
+      time: "刚刚",
+      messages: [],
+    };
+    setSessions((prev) => [session, ...prev]);
+    setActiveId(session.id);
+    return session.id;
   };
 
   const mask = (text: string) => (privacy.maskPaths ? maskSensitiveText(text).text : text);
@@ -273,53 +277,65 @@ export default function AIAssistant() {
     recordUsage(record);
   };
 
-  const pushLocalAnswer = async (intent: LocalIntent) => {
+  const pushLocalAnswer = async (intent: LocalIntent, sessionId: string) => {
     const content = await buildLocalAnswer(intent);
-    pushMessage({
-      role: "assistant",
-      content,
-      source: "local",
-      meta: `本地规则 · ${LOCAL_INTENT_LABELS[intent]} · 未调用大模型`,
-    });
+    pushMessage(
+      {
+        role: "assistant",
+        content,
+        source: "local",
+        meta: `本地规则 · ${LOCAL_INTENT_LABELS[intent]} · 未调用大模型`,
+      },
+      sessionId,
+    );
   };
 
-  const runAi = async (question: string, selectedRole: AiRole) => {
+  const runAi = async (question: string, selectedRole: AiRole, sessionId: string) => {
     const target = findModel(providers, roles[selectedRole]);
     const roleLabel = selectedRole === "fast" ? "快速模型" : "深度分析模型";
     const intent = classifyLocalIntent(question);
 
     if (!target || !target.provider.enabled) {
-      pushMessage({
-        role: "assistant",
-        content: `尚未配置可用的${roleLabel}，本次仅返回本地规则结果。前往「模型设置」完成服务商与模型绑定后即可启用 AI 分析。`,
-        error: true,
-        source: "local",
-        meta: "未配置模型 · 未发起请求",
-      });
-      await pushLocalAnswer(intent);
+      pushMessage(
+        {
+          role: "assistant",
+          content: `尚未配置可用的${roleLabel}，本次仅返回本地规则结果。前往「模型设置」完成服务商与模型绑定后即可启用 AI 分析。`,
+          error: true,
+          source: "local",
+          meta: "未配置模型 · 未发起请求",
+        },
+        sessionId,
+      );
+      await pushLocalAnswer(intent, sessionId);
       return;
     }
 
     if (!isDesktop) {
-      pushMessage({
-        role: "assistant",
-        content: "浏览器预览不会发起真实模型请求，本次仅返回本地规则结果。真实调用请在 FileMind 桌面版中验证。",
-        source: "local",
-        meta: "浏览器预览 · 未发起请求",
-      });
-      await pushLocalAnswer(intent);
+      pushMessage(
+        {
+          role: "assistant",
+          content: "浏览器预览不会发起真实模型请求，本次仅返回本地规则结果。真实调用请在 FileMind 桌面版中验证。",
+          source: "local",
+          meta: "浏览器预览 · 未发起请求",
+        },
+        sessionId,
+      );
+      await pushLocalAnswer(intent, sessionId);
       return;
     }
 
     if (quota.enabled && quotaInfo.exceeded) {
-      pushMessage({
-        role: "assistant",
-        content: `今日调用额度已用完（${quotaInfo.used}/${quotaInfo.limit} 次）。本地文件管理功能不受影响，可在顶部「用量与额度」中调整上限或清空统计。`,
-        error: true,
-        source: "local",
-        meta: "额度限制 · 未发起请求",
-      });
-      await pushLocalAnswer(intent);
+      pushMessage(
+        {
+          role: "assistant",
+          content: `今日调用额度已用完（${quotaInfo.used}/${quotaInfo.limit} 次）。本地文件管理功能不受影响，可在顶部「用量与额度」中调整上限或清空统计。`,
+          error: true,
+          source: "local",
+          meta: "额度限制 · 未发起请求",
+        },
+        sessionId,
+      );
+      await pushLocalAnswer(intent, sessionId);
       return;
     }
 
@@ -332,12 +348,15 @@ export default function AIAssistant() {
     });
     const cached = findCachedAnswer(cache, cacheKey, Date.now());
     if (cached) {
-      pushMessage({
-        role: "assistant",
-        content: cached.answer,
-        source: "cache",
-        meta: `缓存命中 · ${target.model.modelId} · 未产生新费用`,
-      });
+      pushMessage(
+        {
+          role: "assistant",
+          content: cached.answer,
+          source: "cache",
+          meta: `缓存命中 · ${target.model.modelId} · 未产生新费用`,
+        },
+        sessionId,
+      );
       logUsage({
         providerId: target.provider.id,
         modelId: target.model.modelId,
@@ -403,23 +422,29 @@ export default function AIAssistant() {
       ]
         .filter(Boolean)
         .join(" · ");
-      pushMessage({ role: "assistant", content: result.content, source: "cloud", meta });
+      pushMessage({ role: "assistant", content: result.content, source: "cloud", meta }, sessionId);
     } catch (error) {
       if (cancelledRef.current) {
-        pushMessage({
-          role: "assistant",
-          content: "已取消本次模型请求，未写入分析缓存。",
-          source: "local",
-          meta: "用户取消",
-        });
+        pushMessage(
+          {
+            role: "assistant",
+            content: "已取消本次模型请求，未写入分析缓存。",
+            source: "local",
+            meta: "用户取消",
+          },
+          sessionId,
+        );
       } else {
-        pushMessage({
-          role: "assistant",
-          content: `模型调用失败：${errorText(error)}\n\n本地文件管理功能不受影响。请检查 API Key、Base URL 与网络后重试，或直接使用本地规则结果。`,
-          error: true,
-          retry: question,
-          meta: "调用失败 · 未写入缓存",
-        });
+        pushMessage(
+          {
+            role: "assistant",
+            content: `模型调用失败：${errorText(error)}\n\n本地文件管理功能不受影响。请检查 API Key、Base URL 与网络后重试，或直接使用本地规则结果。`,
+            error: true,
+            retry: question,
+            meta: "调用失败 · 未写入缓存",
+          },
+          sessionId,
+        );
       }
     } finally {
       requestIdRef.current = null;
@@ -432,18 +457,19 @@ export default function AIAssistant() {
     const text = (raw ?? input).trim();
     if (!text || busy) return;
     setInput("");
-    pushMessage({ role: "user", content: text });
+    const sessionId = active ? active.id : startSession(text);
+    pushMessage({ role: "user", content: text }, sessionId);
     const intent = classifyLocalIntent(text);
     if (isLocalOnlyIntent(intent)) {
       setBusy(true);
       try {
-        await pushLocalAnswer(intent);
+        await pushLocalAnswer(intent, sessionId);
       } finally {
         setBusy(false);
       }
       return;
     }
-    await runAi(text, role);
+    await runAi(text, role, sessionId);
   };
 
   const cancel = async () => {
@@ -461,15 +487,7 @@ export default function AIAssistant() {
   }, [pendingPrompt]);
 
   const newChat = () => {
-    const session: Session = {
-      id: `chat-${Date.now()}`,
-      title: "新的分析",
-      preview: "尚未开始对话",
-      time: "刚刚",
-      messages: [],
-    };
-    setSessions((prev) => [session, ...prev]);
-    setActiveId(session.id);
+    startSession();
     setInput("");
   };
 
@@ -477,7 +495,8 @@ export default function AIAssistant() {
     <div className="space-y-3.5">
       <PageHeader
         title="AI 助手"
-        subtitle="基于本地文件索引进行理解、检索与存储建议。"
+        subtitle="本地规则优先回答容量与清理问题，复杂分析调用已配置的模型。"
+        demo={false}
         actions={
           <>
             <Button variant="ghost" icon={<Settings2 />} onClick={() => navigate("settings")}>
@@ -498,23 +517,31 @@ export default function AIAssistant() {
             <IconButton label="新建对话" icon={<SquarePen />} onClick={newChat} className="size-6" />
           </div>
           <div className="scroll-thin flex-1 overflow-y-auto p-1.5">
-            {sessions.map((session) => (
-              <button
-                key={session.id}
-                type="button"
-                onClick={() => setActiveId(session.id)}
-                className={cn(
-                  "mb-0.5 flex w-full flex-col gap-0.5 rounded-[6px] px-2 py-2 text-left transition-colors duration-150",
-                  session.id === activeId ? "bg-active" : "hover:bg-hover",
-                )}
-              >
-                <span className="flex items-center justify-between gap-2">
-                  <span className="truncate text-[12px] font-medium text-ink">{session.title}</span>
-                  <span className="shrink-0 text-[9.5px] text-ink-3">{session.time.split(" ")[0]}</span>
-                </span>
-                <span className="truncate text-[10.5px] text-ink-3">{session.preview}</span>
-              </button>
-            ))}
+            {sessions.length === 0 ? (
+              <div className="px-2 py-6 text-center text-[10.5px] leading-relaxed text-ink-3">
+                暂无对话
+                <br />
+                发送第一条问题后会在这里生成记录
+              </div>
+            ) : (
+              sessions.map((session) => (
+                <button
+                  key={session.id}
+                  type="button"
+                  onClick={() => setActiveId(session.id)}
+                  className={cn(
+                    "mb-0.5 flex w-full flex-col gap-0.5 rounded-[6px] px-2 py-2 text-left transition-colors duration-150",
+                    session.id === activeId ? "bg-active" : "hover:bg-hover",
+                  )}
+                >
+                  <span className="flex items-center justify-between gap-2">
+                    <span className="truncate text-[12px] font-medium text-ink">{session.title}</span>
+                    <span className="shrink-0 text-[9.5px] text-ink-3">{session.time.split(" ")[0]}</span>
+                  </span>
+                  <span className="truncate text-[10.5px] text-ink-3">{session.preview}</span>
+                </button>
+              ))
+            )}
           </div>
           <div className="border-t border-line p-2.5">
             <div className="flex items-center justify-between text-[10px] text-ink-3">
@@ -548,7 +575,9 @@ export default function AIAssistant() {
               <span className="flex size-6 items-center justify-center rounded-[6px] bg-brand-soft text-brand">
                 <Sparkles className="size-3.5" />
               </span>
-              <span className="truncate text-[12.5px] font-medium text-ink">{active.title}</span>
+              <span className="truncate text-[12.5px] font-medium text-ink">
+                {active ? active.title : "新对话"}
+              </span>
               {binding ? (
                 <Badge tone={binding.provider.privacy === "local" ? "success" : "neutral"} className="hidden sm:inline-flex">
                   {binding.provider.privacy === "local" ? "本地模型" : "云端模型"}
@@ -574,23 +603,22 @@ export default function AIAssistant() {
               <IconButton
                 label="复制对话"
                 icon={<Copy />}
+                disabled={!active || active.messages.length === 0}
                 onClick={() => {
-                  navigator.clipboard?.writeText(
-                    active.messages.map((message) => `${message.role}: ${message.content}`).join("\n\n"),
-                  ).catch(() => undefined);
-                  toast("已复制对话", "内容已写入剪贴板。", "success");
+                  if (!active) return;
+                  void navigator.clipboard
+                    ?.writeText(
+                      active.messages.map((message) => `${message.role}: ${message.content}`).join("\n\n"),
+                    )
+                    .then(() => toast("已复制对话", "内容已写入剪贴板。", "success"))
+                    .catch(() => toast("复制失败", "剪贴板不可用，请手动选择文本。", "warning"));
                 }}
-              />
-              <IconButton
-                label="导出报告"
-                icon={<Download />}
-                onClick={() => toast("演示操作", "报告导出将在后续版本提供。")}
               />
             </div>
           </div>
 
           <div ref={scrollRef} className="scroll-thin flex-1 overflow-y-auto">
-            {active.messages.length === 0 ? (
+            {!active || active.messages.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center px-6 py-10">
                 <div className="flex size-10 items-center justify-center rounded-[10px] border border-line bg-panel-alt text-ink-2">
                   <Sparkles className="size-[18px]" />
@@ -599,7 +627,7 @@ export default function AIAssistant() {
                   开始一次存储分析
                 </h2>
                 <p className="mt-1 max-w-[360px] text-center text-[11.5px] leading-relaxed text-ink-3">
-                  FileMind 可以基于本地文件索引回答容量、重复文件、缓存与归档问题。
+                  容量、缓存与文件查找会优先由本地规则回答；复杂分析才会调用你在「模型设置」中绑定的模型。
                 </p>
                 <div className="mt-5 grid w-full max-w-[460px] grid-cols-1 gap-2 sm:grid-cols-2">
                   {quickPrompts.map((prompt) => (
@@ -636,9 +664,7 @@ export default function AIAssistant() {
                         <div className="mb-1 flex flex-wrap items-center gap-2">
                           <span className="text-[11px] font-medium text-ink">FileMind</span>
                           <span className="text-[9.5px] text-ink-3">{message.time}</span>
-                          {message.origin === "demo" ? (
-                            <Badge tone="neutral">演示会话</Badge>
-                          ) : message.source ? (
+                          {message.source ? (
                             <Badge
                               tone={
                                 message.source === "cloud"
@@ -671,7 +697,11 @@ export default function AIAssistant() {
                             icon={<RefreshCw className="size-3.5" />}
                             className="mt-1.5"
                             disabled={busy}
-                            onClick={() => void runAi(message.retry!, role)}
+                            onClick={() => {
+                              const target = message.retry;
+                              const sessionId = active.id;
+                              if (target) void runAi(target, role, sessionId);
+                            }}
                           >
                             重试
                           </Button>
@@ -718,7 +748,7 @@ export default function AIAssistant() {
           </div>
 
           <div className="shrink-0 border-t border-line bg-panel px-4 py-3">
-            {active.messages.length > 0 ? (
+            {active && active.messages.length > 0 ? (
               <div className="scroll-thin mb-2 flex gap-1.5 overflow-x-auto pb-0.5">
                 {quickPrompts.slice(0, 3).map((prompt) => (
                   <button
@@ -775,15 +805,7 @@ export default function AIAssistant() {
                 className="w-full resize-none bg-transparent px-3 pt-2.5 text-[12.5px] leading-relaxed text-ink placeholder:text-ink-3 focus:outline-none"
               />
               <div className="flex items-center justify-between px-2 pb-2">
-                <div className="flex items-center gap-0.5">
-                  <IconButton
-                    label="添加附件"
-                    icon={<Paperclip />}
-                    onClick={() => toast("演示操作", "附件功能尚未连接真实文件。")}
-                    className="size-6"
-                  />
-                  <span className="ml-1 text-[10px] text-ink-3">Enter 发送 · Shift+Enter 换行</span>
-                </div>
+                <span className="ml-1 text-[10px] text-ink-3">Enter 发送 · Shift+Enter 换行</span>
                 {busy && activeRequest ? (
                   <button
                     type="button"
@@ -1059,101 +1081,77 @@ export default function AIAssistant() {
 }
 
 /**
- * 本地规则回答：容量统计、基础清理、重复文件、大文件与查找都走这里，
- * 不产生任何模型调用；桌面版容量直接读取真实卷信息，其余标注为演示数据。
+ * 本地规则回答：容量、基础清理、重复文件、大文件与查找都走这里，不产生任何模型调用。
+ * 只使用真实数据（桌面端卷枚举 / 真实扫描入口）；取不到真实数据时明确说明，
+ * 不拼装任何演示设备或虚构容量。
  */
 async function buildLocalAnswer(intent: LocalIntent): Promise<string> {
   if (intent === "capacity") {
-    if (isDesktop) {
-      const volumes = await listVolumes().catch(() => []);
-      const ready = volumes.filter((volume) => volume.ready && volume.totalBytes > 0);
-      if (ready.length) {
-        const total = ready.reduce((sum, volume) => sum + volume.totalBytes, 0);
-        const used = ready.reduce((sum, volume) => sum + volume.usedBytes, 0);
-        const lines = ready.map((volume) => {
-          const percent = volume.totalBytes
-            ? Math.round((volume.usedBytes / volume.totalBytes) * 100)
-            : 0;
-          return `- ${volume.name}（${volume.mount}）：已用 ${formatBytes(volume.usedBytes)} / ${formatBytes(volume.totalBytes)}（${percent}%），可用 ${formatBytes(volume.freeBytes)}`;
-        });
-        return [
-          "**本地规则结果** · 读取本机卷信息，未调用大模型",
-          "",
-          `本机共 ${ready.length} 个可用卷，合计 ${formatBytes(total)}，已用 ${formatBytes(used)}（${total ? Math.round((used / total) * 100) : 0}%）。`,
-          "",
-          ...lines,
-          "",
-          "如需分析增长原因或生成报告，请切换到「深度」模型，并在用量面板中配置允许分析的目录范围。",
-        ].join("\n");
-      }
+    const volumes = await listVolumes().catch(() => []);
+    const ready = volumes.filter((volume) => volume.ready && volume.totalBytes > 0);
+    if (ready.length) {
+      const total = ready.reduce((sum, volume) => sum + volume.totalBytes, 0);
+      const used = ready.reduce((sum, volume) => sum + volume.usedBytes, 0);
+      const lines = ready.map((volume) => {
+        const percent = volume.totalBytes
+          ? Math.round((volume.usedBytes / volume.totalBytes) * 100)
+          : 0;
+        return `- ${volume.name}（${volume.mount}）：已用 ${formatBytes(volume.usedBytes)} / ${formatBytes(volume.totalBytes)}（${percent}%），可用 ${formatBytes(volume.freeBytes)}`;
+      });
+      return [
+        "**本地规则结果** · 读取本机卷信息，未调用大模型",
+        "",
+        `本机共 ${ready.length} 个可用卷，合计 ${formatBytes(total)}，已用 ${formatBytes(used)}（${total ? Math.round((used / total) * 100) : 0}%）。`,
+        "",
+        ...lines,
+        "",
+        "如需分析增长原因或生成报告，请切换到「深度」模型，并在用量面板中配置允许分析的目录范围。",
+      ].join("\n");
     }
-    const totalGB = devices.reduce((sum, device) => sum + device.totalGB, 0);
-    const usedGB = devices.reduce((sum, device) => sum + device.usedGB, 0);
-    const lines = devices.map((device) => {
-      const percent = device.totalGB ? Math.round((device.usedGB / device.totalGB) * 100) : 0;
-      return `- ${device.name}（${device.mount}）：已用 ${formatGB(device.usedGB)} / ${formatGB(device.totalGB)}（${percent}%），可用 ${formatGB(device.totalGB - device.usedGB)}`;
-    });
     return [
-      "**本地规则结果** · 演示数据，未调用大模型",
+      "**本地规则结果** · 未获取到真实磁盘数据，未调用大模型",
       "",
-      `演示设备共 ${devices.length} 个，合计 ${formatGB(totalGB)}，已用 ${formatGB(usedGB)}（${totalGB ? Math.round((usedGB / totalGB) * 100) : 0}%）。`,
+      isDesktop
+        ? "本机卷信息读取失败或没有可用卷，请稍后重试。"
+        : "浏览器预览无法读取本机磁盘，请在 FileMind 桌面端查看真实容量。",
       "",
-      ...lines,
-      "",
-      "桌面版会直接读取本机卷信息；浏览器预览只展示演示数据。",
+      "当前版本不提供演示容量，也不会用虚构设备拼装回答。",
     ].join("\n");
   }
 
   if (intent === "cleanup") {
-    const safeItems = cacheItems.filter((item) => item.risk === "safe");
-    const cautious = cacheItems.filter((item) => item.risk !== "safe");
-    const safeGB = safeItems.reduce((sum, item) => sum + item.sizeGB, 0);
-    const cautiousLines = cautious.map((item) => `- ${item.software}：${formatGB(item.sizeGB)} · ${item.suggestion}`);
     return [
-      "**本地规则结果** · 基于演示缓存清单，未调用大模型",
+      "**本地规则结果** · 未获取到真实缓存数据，未调用大模型",
       "",
-      `可安全清理 ${safeItems.length} 项，约 ${formatGB(safeGB)}；需确认 ${cautious.length} 项。`,
+      "缓存清理需要真实扫描结果：请前往「缓存清理」页扫描缓存位置，系统会按保护规则列出可清理项与占用大小。",
       "",
-      ...safeItems.map((item) => `- ${item.software}：${formatGB(item.sizeGB)} · ${item.suggestion}`),
-      ...(cautious.length ? ["", "需要确认的项目：", ...cautiousLines] : []),
-      "",
-      "当前版本尚未接入真实清理执行，这里只做本地识别与风险提示。",
+      "- 扫描只读取明确的缓存目录（Temp、浏览器缓存、包管理器缓存等），全部在本机完成；",
+      "- 清理默认移入可恢复隔离区，永久删除需要单独确认。",
     ].join("\n");
   }
 
   if (intent === "duplicates") {
     return [
-      "**本地规则结果** · 基于演示重复文件分组，未调用大模型",
+      "**本地规则结果** · 未获取到真实重复文件数据，未调用大模型",
       "",
-      `共 ${duplicateGroups.length} 组重复文件，预计可回收 ${formatGB(duplicateTotalGB)}。`,
-      "",
-      "| 名称 | 份数 | 可回收 |",
-      "| --- | --- | --- |",
-      ...duplicateGroups.map(
-        (group) => `| ${group.name} | ${group.files.length} | ${formatGB(group.reclaimGB)} |`,
-      ),
-      "",
-      "重复文件识别完全在本地完成，识别结果会被复用，不会为此调用云端模型。",
+      "重复文件整理尚未接入真实扫描，因此这里不返回任何分组或可回收容量。",
+      "接入后识别会完全在本地完成，不会为此调用云端模型。",
     ].join("\n");
   }
 
   if (intent === "large-files") {
-    const top = [...cacheItems].sort((a, b) => b.sizeGB - a.sizeGB).slice(0, 5);
     return [
-      "**本地规则结果** · 基于演示文件清单，未调用大模型",
+      "**本地规则结果** · 未获取到真实文件数据，未调用大模型",
       "",
-      "占用空间最大的项目：",
-      "",
-      ...top.map((item, index) => `${index + 1}. ${item.software} · ${formatGB(item.sizeGB)} · ${item.path}`),
-      "",
-      "真实大文件统计依赖本地扫描结果，扫描与汇总都在本机完成，不需要上传文件名。",
+      "大文件统计依赖真实扫描：请前往「文件管理」页选择目录执行扫描，扫描与汇总都在本机完成。",
+      "扫描结果不会上传，AI 助手只在你明确触发时发送问题文本与允许的目录范围。",
     ].join("\n");
   }
 
   return [
     "**本地规则结果** · 未调用大模型",
     "",
-    "文件查找由本地索引完成：请前往「文件管理」页按名称或路径搜索。",
+    "文件查找由本地扫描完成：请前往「文件管理」页按名称或路径搜索。",
     "AI 助手不会上传完整文件清单，只会在你明确触发时发送问题文本与允许的目录范围。",
   ].join("\n");
 }

@@ -61,8 +61,8 @@ export const navGroups: NavGroup[] = [
     label: "智能管理",
     items: [
       { id: "categories", label: "智能分类", icon: Shapes },
-      { id: "cache", label: "缓存清理", icon: Eraser, badge: "24.6G" },
-      { id: "duplicates", label: "重复文件", icon: Copy, badge: "8.4G" },
+      { id: "cache", label: "缓存清理", icon: Eraser },
+      { id: "duplicates", label: "重复文件", icon: Copy },
       { id: "space", label: "空间分析", icon: PieChart },
     ],
   },
@@ -70,10 +70,10 @@ export const navGroups: NavGroup[] = [
     id: "devices",
     label: "存储设备",
     items: [
-      { id: "disk-c", label: "本地磁盘 C:", icon: HardDrive, meta: "75%" },
-      { id: "disk-d", label: "本地磁盘 D:", icon: HardDrive, meta: "62%" },
-      { id: "external", label: "外部存储", icon: Usb, meta: "40%" },
-      { id: "nas", label: "NAS 设备", icon: Server, meta: "56%" },
+      { id: "disk-c", label: "本地磁盘 C:", icon: HardDrive },
+      { id: "disk-d", label: "本地磁盘 D:", icon: HardDrive },
+      { id: "external", label: "外部存储", icon: Usb },
+      { id: "nas", label: "NAS 设备", icon: Server },
     ],
   },
 ];

@@ -26,7 +26,7 @@ import {
   Segmented,
   TextInput,
 } from "@/components/ui";
-import { riskMeta, type RiskLevel } from "@/data/mock";
+import { riskMeta, type RiskLevel } from "@/data/types";
 import { cn } from "@/lib/utils";
 import { toast } from "@/store/app";
 import {
@@ -337,6 +337,7 @@ export function RealCleanup() {
       <PageHeader
         title="缓存清理"
         subtitle="识别缓存与临时文件，默认移入可恢复隔离区，永久删除需单独确认。"
+        demo={false}
         actions={
           <>
             <div className="relative">

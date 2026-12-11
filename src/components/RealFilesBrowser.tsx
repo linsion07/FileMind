@@ -23,7 +23,7 @@ import {
   TextInput,
 } from "@/components/ui";
 import { FileGlyph, fileKindMeta } from "@/components/fileIcons";
-import type { FileKind } from "@/data/mock";
+import type { FileKind } from "@/data/types";
 import { formatBytes } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import {
@@ -88,7 +88,14 @@ function parentPath(path: string): string | null {
   return parent || null;
 }
 
-export function RealFilesBrowser() {
+export interface RealFilesBrowserProps {
+  /** 指定初始浏览根目录；缺省时打开第一个就绪卷的根目录 */
+  rootPath?: string;
+  /** 嵌入其它页面时隐藏页面级标题，并收敛高度 */
+  embedded?: boolean;
+}
+
+export function RealFilesBrowser({ rootPath, embedded = false }: RealFilesBrowserProps = {}) {
   const [volumes, setVolumes] = useState<VolumeInfo[]>([]);
   const [cwd, setCwd] = useState<string | null>(null);
   const [entries, setEntries] = useState<DirectoryEntry[]>([]);
@@ -127,6 +134,12 @@ export function RealFilesBrowser() {
 
   useEffect(() => {
     let alive = true;
+    if (rootPath) {
+      setCwd(rootPath);
+      return () => {
+        alive = false;
+      };
+    }
     void loadVolumes().then((next) => {
       if (!alive) return;
       const first = next.find((volume) => volume.ready && volume.totalBytes > 0);
@@ -135,7 +148,7 @@ export function RealFilesBrowser() {
     return () => {
       alive = false;
     };
-  }, [loadVolumes]);
+  }, [loadVolumes, rootPath]);
 
   useEffect(() => {
     if (!cwd) return;
@@ -177,6 +190,7 @@ export function RealFilesBrowser() {
 
   return (
     <div className="space-y-3.5">
+      {embedded ? null : (
       <PageHeader
         title="文件管理"
         subtitle="只读浏览真实磁盘目录；不会修改、移动或删除任何文件。"
@@ -207,8 +221,13 @@ export function RealFilesBrowser() {
           </>
         }
       />
+      )}
 
-      <div className="flex h-[calc(100vh-208px)] min-h-[520px] gap-3">
+      <div
+        className={
+          embedded ? "flex h-[460px] gap-3" : "flex h-[calc(100vh-208px)] min-h-[520px] gap-3"
+        }
+      >
         <Panel className="hidden w-[208px] shrink-0 flex-col overflow-hidden lg:flex">
           <div className="flex h-10 items-center justify-between border-b border-line px-3">
             <span className="text-[11px] font-medium text-ink-2">此电脑</span>

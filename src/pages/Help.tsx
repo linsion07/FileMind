@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { PageHeader } from "@/components/layout";
 import { Badge, Button, Panel, PanelHeader, TextInput } from "@/components/ui";
-import { APP_VERSION } from "@/data/mock";
+import { APP_VERSION } from "@/lib/appInfo";
 import { cn } from "@/lib/utils";
 import { toast } from "@/store/app";
 
@@ -24,17 +24,17 @@ const faqs = [
   {
     question: "清理缓存或删除重复文件会真的执行吗？",
     answer:
-      "当前版本为前端演示，所有清理、删除与归档操作只会在界面上模拟并给出提示，不会修改磁盘。正式版本会在执行前展示影响范围并要求二次确认。",
+      "会。缓存清理由本机 Rust 后端执行：先完整预览文件清单与风险等级、逐项选择，再默认移入可恢复隔离区；永久删除必须单独明确确认，且移入隔离区不会被计为已释放空间。",
   },
   {
     question: "AI 建议的数据来源是什么？",
     answer:
-      "演示环境使用本地模拟数据与规则生成建议，不调用任何大模型 API。你可以在设置的大模型连接中查看演示配置。",
+      "容量、清理与重复类问题优先由本地规则回答，不消耗 Token；复杂分析才调用你在设置中配置的模型。发送前会脱敏用户目录与邮箱，且不会发送文件正文或完整索引。",
   },
   {
     question: "如何把旧项目归档到 NAS？",
     answer:
-      "在「空间分析」中查看归档建议，或在「NAS 设备」中创建传输任务。演示环境不会发起真实网络传输。",
+      "NAS 管理尚未接入，当前不会发起任何网络传输；已连接的映射盘可以在文件管理与磁盘列表中以只读方式浏览。",
   },
 ];
 
@@ -60,7 +60,7 @@ export default function Help() {
           <Button
             variant="outline"
             icon={<BookOpen />}
-            onClick={() => toast("演示模式", "完整帮助中心将在正式版本中提供。")}
+            onClick={() => toast("未接入", "完整帮助中心将在后续版本提供。")}
           >
             打开帮助中心
           </Button>
@@ -149,7 +149,7 @@ export default function Help() {
             <div className="divide-y divide-line-soft border-t border-line-soft text-[11.5px]">
               <InfoRow label="版本" value={`FileMind ${APP_VERSION}`} />
               <InfoRow label="构建" value="Tauri 2 · React 19" />
-              <InfoRow label="数据模式" value="本地演示快照" />
+              <InfoRow label="数据模式" value="本地真实读取 · 索引未接入" />
               <div className="flex items-center justify-between px-4 py-2">
                 <span className="flex items-center gap-1.5 text-ink-3">
                   <ShieldCheck className="size-3" />
@@ -188,7 +188,7 @@ export default function Help() {
               />
             </div>
             <p className="text-[10px] leading-relaxed text-ink-3">
-              演示环境不会发送或保存反馈内容。
+              反馈通道尚未接入，内容不会发送或保存到本机之外。
             </p>
           </div>
           <div className="space-y-1.5">
@@ -214,7 +214,7 @@ export default function Help() {
                   }
                   setFeedback("");
                   setEmail("");
-                  toast("反馈已记录（演示）", "感谢你的建议，演示环境不会发送数据。", "success");
+                  toast("未接入", "反馈通道尚未接入，内容不会发送。", "warning");
                 }}
               >
                 提交反馈

@@ -66,7 +66,7 @@ src/
 │   └── layout.tsx       # 标题栏、侧边栏、工具栏、命令面板、页面头部
 ├── motion/              # Motion Tokens、动画适配层、React hooks、FLIP 布局过渡、AnimatedNumber
 ├── pages/               # 14 个路由页面
-├── data/mock.ts         # 模拟数据层（唯一数据源）
+├── data/types.ts        # 领域类型与展示映射（不含任何业务数据）
 ├── data/providers.ts    # 服务商预设、协议说明与模型目录元数据
 ├── services/window.ts   # Tauri 窗口控制服务
 ├── services/system.ts   # 真实磁盘契约：卷枚举、目录浏览、只读扫描（Tauri）

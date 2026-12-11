@@ -21,7 +21,7 @@ import {
   type NavItem,
   type RouteId,
 } from "@/navigation";
-import { APP_VERSION } from "@/data/mock";
+import { APP_VERSION } from "@/lib/appInfo";
 import { Badge } from "@/components/ui";
 import {
   animateFromTo,
@@ -547,7 +547,7 @@ export function PageHeader({
   title,
   subtitle,
   actions,
-  demo = true,
+  demo = false,
 }: {
   title: string;
   subtitle: string;

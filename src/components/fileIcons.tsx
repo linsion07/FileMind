@@ -12,7 +12,7 @@ import {
   Presentation,
   type LucideIcon,
 } from "lucide-react";
-import type { FileKind } from "@/data/mock";
+import type { FileKind } from "@/data/types";
 import { cn } from "@/lib/utils";
 
 export const fileKindMeta: Record<FileKind, { icon: LucideIcon; color: string; label: string }> = {

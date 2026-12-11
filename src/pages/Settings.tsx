@@ -21,7 +21,7 @@ import {
   type SelectOption,
 } from "@/components/ui";
 import { useAppStore, toast, type ThemeMode } from "@/store/app";
-import { APP_VERSION } from "@/data/mock";
+import { APP_VERSION } from "@/lib/appInfo";
 import { cn } from "@/lib/utils";
 
 type SectionId = "appearance" | "scan" | "privacy" | "model" | "notifications";
@@ -213,30 +213,30 @@ export default function Settings() {
           {section === "privacy" ? (
             <>
               <Panel>
-                <SectionHeader title="隐私与安全" description="FileMind 默认在本地完成索引与分析。" />
-                <Row label="本地文件索引" description="索引数据保存在本机，不出现在任何云端。">
-                  <Badge tone="success" dot>
-                    已启用
+                <SectionHeader title="隐私与安全" description="FileMind 的分析与缓存默认在本地完成。" />
+                <Row label="本地文件索引" description="索引仅记录文件名、大小、路径与时间等元数据，保存在本机。">
+                  <Badge tone="warning" dot>
+                    尚未接入
                   </Badge>
                 </Row>
                 <Row label="使用情况数据" description="发送匿名的性能与崩溃信息，帮助改进产品。">
-                  <Switch checked={false} onChange={() => toast("演示模式", "使用情况数据默认关闭。")} label="使用情况数据" />
+                  <Switch checked={false} onChange={() => toast("未接入", "使用情况统计尚未接入，默认关闭。")} label="使用情况数据" />
                 </Row>
                 <Row label="文件内容上传" description="当前版本不会向任何模型上传文件内容。">
                   <Switch checked={false} onChange={() => {}} label="文件内容上传" disabled />
                 </Row>
               </Panel>
               <Panel>
-                <SectionHeader title="数据存储" description="演示环境中所有设置保存在 localStorage。" />
+                <SectionHeader title="数据存储" description="设置与偏好保存在本机 localStorage；文件索引尚未接入。" />
                 <div className="flex items-center justify-between px-4 py-2.5">
                   <div>
                     <div className="text-[12.5px] text-ink">清除本地索引缓存</div>
-                    <div className="mt-0.5 text-[10.5px] text-ink-3">删除演示索引与扫描记录，不影响真实文件。</div>
+                    <div className="mt-0.5 text-[10.5px] text-ink-3">持久化文件索引尚未接入，暂无索引数据可清除。</div>
                   </div>
                   <Button
                     variant="outline"
                     size="sm"
-                    onClick={() => toast("已清除演示索引", "重新扫描后可恢复演示数据。", "success")}
+                    onClick={() => toast("未接入", "持久化文件索引尚未接入，暂无可清除的索引数据。", "warning")}
                   >
                     清除
                   </Button>
@@ -287,7 +287,7 @@ export default function Settings() {
           <div className="flex items-center justify-between rounded-[9px] border border-line bg-panel-alt px-4 py-2.5 text-[10.5px] text-ink-3">
             <span className="flex items-center gap-1.5">
               <ShieldCheck className="size-3.5" />
-              所有演示数据仅保存在本地，不执行真实文件操作。
+              设置与凭据仅保存在本机；真实文件操作需在桌面端显式触发。
             </span>
             <Button variant="outline" size="sm" onClick={save}>
               保存

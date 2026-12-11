@@ -21,9 +21,9 @@
 | 领域组件 | `src/components` | 图表、文件图标、布局框架 |
 | 状态 | `src/store/app.ts` | 路由、侧栏、主题、界面动画、减少动效、命令面板、Toast |
 | 动效 | `src/motion` | Motion Tokens、动画适配层、React hooks、FLIP 布局过渡、数字动画 |
-| 数据层 | `src/data/mock.ts` | 全部演示数据与类型；唯一数据源 |
+| 数据层 | `src/data/types.ts` | 领域类型与展示映射（`riskMeta`）；不含任何业务数据 |
 | 数据层 | `src/data/providers.ts` | 服务商预设、协议标签、区域与模型目录元数据（来源 / 更新日期） |
-| 服务层 | `src/services` | `system.ts`：真实只读磁盘契约（卷、目录、扫描）；`ai.ts`：模型列表、连接测试、对话与凭据；`window.ts`：窗口控制；`cleanup.ts`：清理契约（桌面端真实命令 + 浏览器演示）；浏览器下降级 |
+| 服务层 | `src/services` | `system.ts`：真实只读磁盘契约（卷、目录、扫描）；`ai.ts`：模型列表、连接测试、对话与凭据；`window.ts`：窗口控制；`cleanup.ts`：真实清理契约（全部由 Rust 执行）；浏览器环境只做能力守卫，不提供演示替代 |
 | 状态 | `src/store/ai.ts` | 服务商、模型目录、请求参数、快速/深度分工、用量记录、每日额度、模型价格、隐私配置与分析缓存（persist `filemind.ai`，version 2） |
 | 基础设施 | `src/lib`、`src/hooks` | 格式化、className 合并、主题解析、图表配色；`aiPolicy.ts` 为成本控制与隐私纯函数（意图分类、缓存键、脱敏、费用与额度） |
 | 设计系统 | `src/styles/index.css` | CSS 变量令牌、`.panel`、`.fm-menu`、滚动条、动效规则 |
@@ -47,15 +47,15 @@ services/cleanup.ts ──invoke──► cleanup.rs（cleanup_scan / plan / exe
         ▲                              │
         └── cleanup://progress 事件 ────┘
 
-演示路径（浏览器端 / 未接入模块）：
-mock.ts ──► pages ──► components/ui
+空状态路径（浏览器端 / 未接入模块）：
+未接入能力 ──► pages 渲染「未接入 / 等待扫描 / 暂无数据」 ──► components/ui
                 │
                 └──► useAppStore（跨页状态：导航、主题、侧栏、Toast）
 ```
 
-- 真实数据与演示数据在界面分别标注：容量、目录浏览、扫描结果来自真实磁盘；缓存清理在桌面端为真实隔离链路，浏览器端仍为演示状态机并标注「演示模式」；热力图、变化、分类、AI 建议仍是静态快照。
-- 未接入真实命令的交互（分类、重复文件整理、归档）只更新本地状态并弹出 Toast，不触达真实系统。
-- `isDesktop`（检测 `__TAURI_INTERNALS__`）决定走真实服务还是演示数据；同一页面不得混用两者而不标注。
+- V0.6.0 阶段一起，生产代码不内置演示数据：容量、目录浏览、扫描结果、清理链路全部来自真实后端；索引、分类、重复文件、文件动态、NAS 在接入前显示空状态，并说明缺少哪项能力。
+- 真实接口失败时只提示错误并保留空/上一轮真实状态，禁止回退到硬编码数据。
+- `isDesktop`（检测 `__TAURI_INTERNALS__`）只用于能力守卫：浏览器预览下不执行真实命令，也不伪造数据。
 - 切换主题写入 `filemind.app`（Zustand persist），`index.html` 内联脚本读取 `filemind.theme` 以避免首屏闪烁。
 
 ## 5. 动效
@@ -164,7 +164,7 @@ services/ai.ts ──invoke──► src-tauri/src/ai.rs
   └─ ai_chat（快速或深度模型）→ 记录用量、写入缓存
 ```
 
-- **本地优先**：`classifyLocalIntent` 为纯函数，覆盖 `capacity` / `cleanup` / `duplicates` / `large-files` / `search` / `report` / `unknown`；除「生成分析报告」与未知问题外一律本地作答。桌面端容量回答使用真实 `listVolumes`，其余明确标注「演示数据」。
+- **本地优先**：`classifyLocalIntent` 为纯函数，覆盖 `capacity` / `cleanup` / `duplicates` / `large-files` / `search` / `report` / `unknown`；除「生成分析报告」与未知问题外一律本地作答。桌面端容量回答使用真实 `listVolumes`，取不到真实数据时明确说明，不复述演示数值。
 - **缓存键**：`FNV-1a(问题 + Model ID + 目录范围 + 脱敏状态 + 提示词版本)` → `ai-cache-xxxxxxxx`，避免不同范围或不同提示词版本复用同一答案；缓存存放在 persist 的 `cache` 字段。
 - **用量与费用**：每次调用记录 `providerId`、`modelId`、`role`、来源（cloud / cache）、输入/输出/总 Token、耗时、成本与币种；最多保留 500 条，持久化最近 200 条。价格按每百万 Token 自定义（CNY / USD），未配置显示「未配置」而不猜测。
 - **每日额度**：按本地日期 `YYYY-MM-DD` 统计，默认 50 次/日（0 = 不限额）；超限不发请求，降级为本地规则并提示。
@@ -195,10 +195,9 @@ services/ai.ts ──invoke──► src-tauri/src/ai.rs
 
 ## 11. 清理服务契约
 
-- `src/services/cleanup.ts` 定义两套契约：
-  - 演示：`ScanProgress`、`ScanResult`、`CleanupReport`，浏览器端逐条枚举 `cacheItems` 并模拟部分失败。
-  - 真实：`CleanupCandidate`、`CleanupPlan` / `PlanRoot` / `PlanFile` / `PlanProtected`、`CleanupReport`（`quarantinedBytes` / `freedBytes`）、`CleanupBatch`、`RestoreReport`、`PurgeReport`，对应 Rust 命令与 `cleanup://progress` 事件。
+- `src/services/cleanup.ts` 只定义真实契约（演示实现已删除）：
+  - `CleanupCandidate`、`CleanupPlan` / `PlanRoot` / `PlanFile` / `PlanProtected`、`RealCleanupReport`（`quarantinedBytes` / `freedBytes`）、`CleanupBatch`、`RestoreReport`、`PurgeReport`，对应 Rust 命令与 `cleanup://progress` 事件。
 - 执行单元是「缓存位置根目录」：预览按文件展开（最多列出前 80 条并标记截断），执行时重新枚举并二次复检保护规则。
 - 隔离区 `<app_data_dir>/quarantine/<batchId>/files/` + `manifest.json`（操作日志兼恢复清单）；恢复时原位置已存在则该项失败并保留副本。
 - 隔离操作不改变磁盘可用空间，`freedBytes` 恒为 0；只有 `cleanup_purge(confirm=true)` 才统计实际释放。
-- 浏览器端 `Cache.tsx` 保留演示状态机并标注「演示模式」；桌面端渲染 `RealCleanup.tsx`，页面不直接调用 `invoke`。
+- 浏览器端 `Cache.tsx` 只展示「需在桌面端运行」说明，不提供演示状态机；桌面端渲染 `RealCleanup.tsx`，页面不直接调用 `invoke`。

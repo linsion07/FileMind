@@ -7,7 +7,7 @@
 ## 1. 项目定位
 
 - 产品：**FileMind** — Windows 桌面端 AI 文件与存储管理应用。
-- 现阶段（V0.5.0）：**真实只读磁盘能力 + 真实清理隔离链路 + 可扩展 AI Provider Adapter + 本地优先成本控制 + 演示业务数据**。已接入 Tauri 后端的卷枚举、单层目录浏览、目录扫描，以及多协议模型列表 / 连接测试 / 对话命令；AI 助手页已接入真实对话，并提供本地规则优先判定、分析缓存、Token 与费用统计、每日额度、脱敏与发送预览。缓存清理由 Rust 后端执行：预览 → 逐项选择 → 移入可恢复隔离区 → 恢复 / 永久删除（需确认）；除隔离链路外的磁盘操作只读，分类与重复文件整理仍为演示。
+- 现阶段（V0.6.0 开发中，自 V0.5.0 起）：**真实只读磁盘能力 + 真实清理隔离链路 + 可扩展 AI Provider Adapter + 本地优先成本控制**。已接入 Tauri 后端的卷枚举、单层目录浏览、目录扫描，以及多协议模型列表 / 连接测试 / 对话命令；AI 助手页已接入真实对话，并提供本地规则优先判定、分析缓存、Token 与费用统计、每日额度、脱敏与发送预览。缓存清理由 Rust 后端执行：预览 → 逐项选择 → 移入可恢复隔离区 → 恢复 / 永久删除（需确认）；除隔离链路外的磁盘操作只读。**生产环境不得包含演示数据**：索引、分类、重复文件、文件动态、NAS 等尚未接入的能力一律显示「未接入 / 等待扫描 / 暂无数据」。
 - 真实能力必须在真实 Tauri 窗口验证后才能宣称可用；未接入的模块必须在界面标注「尚未接入」，禁止用 mock 冒充真实。
 - 设计语言：Minimal SaaS Dashboard + macOS 桌面应用质感；暖灰背景、1px 细边框、克制用色、高信息密度。
 - 视觉基准：MailPulse / Vitaly / Fulcrum / Tessera 四张参考图提取的布局比例与信息密度（不照搬其内容与配色）。
@@ -33,7 +33,7 @@
 - 所有可见颜色、间距、圆角必须来自 `src/styles/index.css` 的设计令牌（`--c-*`、Tailwind `@theme` 映射），禁止在页面里硬编码色值。
 - 基础组件统一放在 `src/components/ui/`，通过 `@/components/ui` 引入；新增组件需从 `ui/index.ts` 导出。
 - **禁止使用原生 `<select>` / `<input type="date">` 等默认外观控件**，选择器一律使用 `CustomSelect`。
-- 演示数据只允许写在 `src/data/mock.ts`；页面不得内置业务假数据。新增数据结构时同步更新类型导出。
+- `src/data/types.ts` 只允许放领域类型与展示映射；`src/lib/appInfo.ts` 放版本号。**生产环境禁止内置演示业务数据**（虚构磁盘、文件、容量、趋势、建议、NAS、扫描与清理结果），也不得在真实接口失败时回退到硬编码数据；未接入能力显示「未接入」，未扫描显示「等待扫描」，无记录显示「暂无数据」。新增数据结构时同步更新类型导出。
 - 真实磁盘能力统一走 `src/services/system.ts`（`listVolumes` / `listDirectory` / `startScan` / `setScanPaused` / `cancelScan`）与 `src-tauri` 命令；页面不得直接调用 Tauri `invoke`。
 - 清理能力统一走 `src/services/cleanup.ts`（`cleanupScan` / `cleanupPlan` / `cleanupExecute` / `cleanupBatches` / `cleanupRestore` / `cleanupPurge` / `onCleanupProgress`），执行者只能是 `src-tauri/src/cleanup.rs`。前端不得自行拼接删除路径逻辑，也不得绕过预览直接调用执行命令。
 - `src-tauri/src/cleanup.rs` 的保护规则（`classify`）是唯一准入判断：系统目录、Program Files、ProgramData、回收站 / 卷信息 / Recovery / Boot / PerfLogs、用户个人目录、`.git` / `.svn` / `.hg`、虚拟机磁盘、数据库、密钥与浏览器凭据文件默认拒绝，仅允许包含缓存白名单组件的路径。新增清理位置必须走白名单，禁止放宽为「任意目录」。
@@ -47,7 +47,7 @@
 - 默认不得把可本地判定的问题（容量、清理、重复、大文件、查找）发给云端模型；每日额度、模型价格与脱敏开关由用户配置，超限或未配置时必须降级为本地规则。
 - 发起 AI 请求前必须遵守隐私默认值：脱敏用户目录与邮箱，仅分析用户显式添加的目录；不得发送历史对话正文或文件正文。
 - `src-tauri/src/ai.rs` 中协议差异必须显式分支（OpenAI / OpenAI Compatible / Anthropic / Gemini / Ollama），禁止假定所有厂商兼容 OpenAI 协议；新增协议需同时补 `Protocol`、`build_chat_request`、`parse_model_list` 与前端 `AiProtocol`。
-- 所有演示数据界面必须保留「演示数据 / 演示模式」标识；真实与演示混排时分别标注。
+- 页面不得为「凑满界面」填入假数值或公式生成的假曲线；空状态必须说明缺少哪项能力（如「需要完成目录扫描」「索引建立后可用」）。
 - 不使用大型第三方 UI 组件库；图表统一走 `src/components/charts.tsx` 的 `EChart`。
 - 动效时长：导航 120–180ms、页面过渡 180–250ms；必须遵守 `reducedMotion` 与 `prefers-reduced-motion`。
 
@@ -96,7 +96,7 @@ chore(ci): 增加类型检查与构建流水线
 
 ## 5. 安全边界
 
-- 默认演示模式不得调用真实磁盘清理或云上传；浏览器预览下清理页必须保持演示并标注「演示模式」。
+- 默认只读：扫描、浏览与搜索不得修改用户文件；浏览器预览环境不提供真实磁盘操作，也不得以演示数据替代。清理、删除与移动必须独立授权。
 - 大模型请求必须由用户显式配置服务商并触发（连接测试 / 刷新模型 / 对话），不得在后台静默发起；AI 不可用时本地文件管理功能必须保持正常。
 - 密钥一律存 Windows 凭据管理器（`keyring`，条目 `FileMind / ai:<providerId>`），禁止明文进配置、日志、Git 或导出文件；默认不上传文件正文，后续接入内容分析前必须提供预览与目录范围控制。
 - 真实磁盘命令默认只读：卷枚举、单层目录读取、扫描元数据；扫描与浏览不得跟随符号链接/目录联接点。
@@ -122,4 +122,4 @@ chore(ci): 增加类型检查与构建流水线
 - `reqwest` 必须保持 `default-features = false` + `native-tls`（默认 rustls 需要 NASM，本机不可用）；`cargo` 未在 PATH，需使用 `$env:USERPROFILE\.cargo\bin\cargo.exe`。
 - 模型名称与 Model ID 只写经官方文档核实的条目，其余依赖 Models API；目录来源与更新日期见 `src/data/providers.ts`。
 - ECharts 全量包已改为按需注册，若新增图表类型需同步在 `charts.tsx` 中 `echarts.use([...])`。
-- 图标与文案均为演示内容，不代表真实设备。
+- 界面上的设备、容量与统计数据必须来自真实读取；未接入的能力以空状态呈现，不得以图标或文案暗示存在真实设备。

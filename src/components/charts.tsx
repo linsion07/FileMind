@@ -7,7 +7,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { useChartColors } from "@/hooks/useResolvedTheme";
 import { motionDuration, useMotionPreferences } from "@/motion";
-import { weekdays, heatHours } from "@/data/mock";
+
+const weekdays = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
+const heatHours = Array.from({ length: 24 }, (_, hour) => hour);
 
 echarts.use([
   BarChart,
@@ -141,9 +143,20 @@ interface HoverState {
   y: number;
 }
 
-export function ActivityHeatmap({ range = "30d" }: { range?: string }) {
+/**
+ * 文件活动热力图。values 为 7 行（周一至周日）× 24 列（0–23 时）的真实活动计数，
+ * 未提供时按 0 渲染，不生成任何模拟数值。
+ */
+export function ActivityHeatmap({ range = "30d", values }: { range?: string; values?: number[][] }) {
   const [hover, setHover] = useState<HoverState | null>(null);
-  const factor = range === "7d" ? 0.86 : range === "90d" ? 1.08 : 1;
+  const hasData = (values?.length ?? 0) > 0;
+  const peak = useMemo(() => {
+    let max = 0;
+    values?.forEach((row) => row.forEach((value) => {
+      if (value > max) max = value;
+    }));
+    return max;
+  }, [values]);
 
   return (
     <div className="relative">
@@ -162,16 +175,19 @@ export function ActivityHeatmap({ range = "30d" }: { range?: string }) {
         >
           {weekdays.map((day, dayIndex) =>
             heatHours.map((hour) => {
-              const base = heatValueFor(dayIndex, hour);
-              const value = Math.min(100, Math.round(base * factor));
+              const value = values?.[dayIndex]?.[hour] ?? 0;
+              const intensity = peak > 0 ? Math.round((value / peak) * 100) : 0;
               return (
                 <button
                   type="button"
                   key={`${day}-${hour}`}
-                  aria-label={`${day} ${hour}:00，${value} 次文件活动`}
+                  aria-label={`${day} ${String(hour).padStart(2, "0")}:00，${value} 次文件活动`}
                   className="heat-cell h-[13px] rounded-[3px]"
                   style={{
-                    background: `color-mix(in srgb, var(--c-brand) ${Math.round(6 + value * 0.9)}%, var(--c-panel-alt))`,
+                    background:
+                      intensity > 0
+                        ? `color-mix(in srgb, var(--c-brand) ${Math.round(12 + intensity * 0.88)}%, var(--c-panel-alt))`
+                        : "var(--c-panel-alt)",
                   }}
                   onMouseEnter={(event) =>
                     setHover({
@@ -204,7 +220,10 @@ export function ActivityHeatmap({ range = "30d" }: { range?: string }) {
 
       <div className="mt-3 flex items-center justify-between border-t border-line-soft pt-2.5">
         <div className="flex items-center gap-1.5 text-[10.5px] text-ink-3">
-          <span>周一至周日 · {range === "7d" ? "近 7 天" : range === "90d" ? "近 90 天" : "近 30 天"}文件活动</span>
+          <span>
+            {hasData ? "周一至周日 · " : "暂无活动记录 · "}
+            {range === "7d" ? "近 7 天" : range === "90d" ? "近 90 天" : "近 30 天"}文件活动
+          </span>
         </div>
         <div className="flex items-center gap-1 text-[10px] text-ink-3">
           <span>较少</span>
@@ -227,27 +246,11 @@ export function ActivityHeatmap({ range = "30d" }: { range?: string }) {
           <div className="font-medium">
             {weekdays[hover.day]} {String(hover.hour).padStart(2, "0")}:00 – {String(hover.hour).padStart(2, "0")}:59
           </div>
-          <div className="mt-0.5 text-panel/70">{hover.value * 3} 次文件活动</div>
+          <div className="mt-0.5 text-panel/70">{hover.value} 次文件活动</div>
         </div>
       ) : null}
     </div>
   );
-}
-
-function heatValueFor(day: number, hour: number): number {
-  const workday = day < 5;
-  let base = 0;
-  if (workday) {
-    if (hour >= 9 && hour <= 19) base = 62;
-    else if (hour >= 7 && hour <= 23) base = 22;
-    else base = 5;
-  } else {
-    if (hour >= 10 && hour <= 22) base = 30;
-    else base = 7;
-  }
-  const wave = Math.sin(((hour - 8) / 11) * Math.PI) * (workday ? 30 : 18);
-  const noise = ((day * 37 + hour * 17) % 11) - 4;
-  return Math.max(2, Math.min(100, Math.round(base + Math.max(wave, 0) + noise)));
 }
 
 /* ------------------------------------------------------------------ */
