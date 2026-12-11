@@ -27,3 +27,17 @@
 - 旧版 Tauri NSIS 登记支持识别与保留数据的迁移指引。覆盖升级测试使用本安装器的 MSI 系列。实际旧 NSIS 到新安装器需要单独验证。
 - 当前交付 EXE 无 FileMind 代码签名。GitHub Releases 未提供可验证的正式签名资产，更新脚本和工作流目前随源码交付。
 - 早期未隔离的开发测试在本机留下 Windows Installer 草稿登记。其桌面和开始菜单测试链接已移出，正常 MSI 清理遇到 Windows Installer 安全修复限制。交付版本使用独立的 Windows Installer 产品标识。
+
+## FileMind 0.6.0 接入验收（2026-12-11，本机普通用户）
+
+上述表格是安装器引擎自身的测试结论（payload 为 0.4.0 / 0.5.0）。接入 FileMind 0.6.0 后，用 `installer/scripts/Build.ps1 -FileMindRoot . -WixBin <wix314> -BuildApp` 重新构建并以真实 GUI 复验：
+
+| 验证项目 | 结果 | 证据 |
+| --- | --- | --- |
+| 0.6.0 构建产物 | 通过 | `Setup.exe`（约 305 MB）+ `Setup.exe.json`（version 0.6.0、architecture x64、payload 与 WebView2 SHA-256、`authenticode: NotSigned`）。 |
+| 首次安装（仅当前用户，自定义目录） | 通过 | 安装到 `E:\FileMindAccept`，桌面与开始菜单快捷方式生成，完成页显示「FileMind 已安装 / 0.6.0 已就绪」。 |
+| 完成页启动 | 通过 | 点「启动 FileMind」后主窗口正常显示，版本与构建一致。 |
+| 卸载（默认保留数据） | 通过 | 完成页显示「已卸载 FileMind / 你的 FileMind 应用数据已保留。」，安装目录、快捷方式与注册表项移除，`%APPDATA%\app.filemind.desktop` 保留。 |
+| 重装（默认目录） | 通过 | 安装到 `%LOCALAPPDATA%\FileMind`，仅开始菜单快捷方式，完成页再次显示 0.6.0 已就绪。 |
+
+仍未验收（不得据此宣称通过）：未安装 WebView2 的干净设备、全局 UAC 下的「所有用户」安装、旧 NSIS 0.5.0 / 0.6.0 覆盖升级迁移、「彻底删除当前账户数据」选项、安装包代码签名。`Setup.exe` 没有 `/S` 静默参数，全部流程只能走 GUI。
