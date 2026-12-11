@@ -1,6 +1,6 @@
 # 开发进度
 
-> 最后更新：2026-12-11 · v0.6.0（阶段七-A 已完成，阶段七-B 待开始）
+> 最后更新：2026-12-11 · v0.6.0（阶段七-B 已完成，阶段八待开始）
 > 每次完成功能/修复后更新本文件，并与代码一起提交。
 
 ## 仓库
@@ -40,8 +40,21 @@
 | P21 | V0.6.0 阶段五：实时增量索引 | 已完成（`ReadDirectoryChangesW` 递归监听 + 去重合并增量写库；真实运行中创建 / 改名 / 追加 / 删除均已验证；USN/MFT 快路径仍未接入） |
 | P22 | V0.6.0 阶段六：Alt+Space 浮窗与自然语言搜索 | 已完成（Rust 全局热键 + 独立浮窗，结构化检索 + 本地规则解析 + 显式触发的 AI 解析；typecheck / test / build / cargo test 通过；真实窗口热键验收待执行） |
 | P23 | V0.6.0 阶段七-A：真实重复文件识别 | 已完成（体积预筛 + SHA-256 内容指纹、可暂停/取消、只读展示、副本移入隔离区；cargo test 17 passed / 前端 45 passed；真实窗口界面待验收） |
+| P24 | V0.6.0 阶段七-B：清理预览逐文件勾选与隔离区容量 | 已完成（预览逐文件勾选 + include 白名单执行、隔离区 20 GiB 上限与占用展示；cargo test 18 passed / 前端 45 passed；真实窗口界面待验收） |
 
 ## 近期完成（倒序）
+
+### 2026-12-11 · V0.6.0 阶段七-B：清理预览逐文件勾选与隔离区容量
+
+- `src-tauri/src/cleanup.rs`：`execute_roots_core` 增加 `include: Option<&HashSet<String>>` 参数，在逐项保护规则复检之后按白名单过滤——只有用户在预览中显式勾选的路径才会被移动，未勾选的文件计入 `skippedFiles` 并保留在原位置；仍保持「预览先行 + 保护规则二次校验 + 默认隔离不删除」。
+- `cleanup_execute` 增加可选 `include`：为空数组时直接返回「未选择任何文件，已取消执行」；非空时规范化后作为白名单传递给 core，避免前端拼接删除逻辑。
+- 新增隔离区容量上限 `QUARANTINE_LIMIT_BYTES = 20 GiB` 与 `cleanup_quarantine_usage` 命令（返回 `usedBytes` / `limitBytes` / `batchCount` / `itemCount`，只累计 `manifest.json` 中 `status == "quarantined"` 的实际占用）；达到上限时 `cleanup_execute` 拒绝执行并提示先恢复或永久删除已有批次，不做自动清理。
+- `src/services/cleanup.ts`：`cleanupExecute(roots, include?)` 与 `cleanupQuarantineUsage()`。
+- `src/components/RealCleanup.tsx`：预览对话框改为逐文件勾选（默认全选可隔离文件、支持全选 / 取消全选、显示已选文件数与体积、受保护行不可勾选并标注原因），执行时只传勾选路径；预览超过 200 行时说明未显示行沿用当前勾选状态，清单被后端截断时提示未列出文件本次不会移动。
+- 隔离区面板新增容量行：占用 / 上限、文件数与批次数、占用进度条；达到 80% 显示警告，达到上限显示「新的清理会被拒绝」；隔离、恢复、永久删除后自动刷新占用统计；浏览器预览环境显示「占用统计不可用（需要桌面端）」而不填假数据。
+- 新增 Rust 单测 `include_filter_moves_only_selected_files`：在 `%LOCALAPPDATA%\Temp\FileMindCleanupTest-*` 临时目录放 2 个缓存文件，勾选其中 1 个执行后 `movedFiles = 1` / `skippedFiles = 1`，未勾选文件仍在原位置；`quarantine_usage_in` 统计 1 批次 / 1 文件 / 占用 > 0，恢复后归零；测试结束删除临时目录。
+- 验证：`npm run typecheck` 通过；`npm run test` 45 passed；`npm run build` 通过；`cargo build` 通过；`cargo test --lib` 18 passed。
+- 明确未接入（不美化）：逐文件勾选尚未在真实 Tauri 窗口人工验收；预览清单受 `PLAN_FILE_LIMIT = 4000` 限制，超出部分不会在本轮移动；隔离区上限为固定 20 GiB，暂不支持用户自定义配额，也不做自动清理。
 
 ### 2026-12-11 · V0.6.0 阶段七-A：真实重复文件识别
 
@@ -262,6 +275,9 @@
 | `cargo test --lib`（V0.6.0 阶段七-A） | 通过（17 tests；新增 `groups_identical_content_only` / `reports_empty_when_no_candidates`，仅在临时目录创建文件） |
 | `npm run test` / `npm run build`（V0.6.0 阶段七-A） | 通过（45 tests；构建成功） |
 | 重复文件识别界面（V0.6.0 阶段七-A） | 待验证（需在真实 Tauri 窗口选择目录、暂停/取消、展开分组并把副本移入隔离区后恢复） |
+| `cargo test --lib`（V0.6.0 阶段七-B） | 通过（18 tests；新增 `include_filter_moves_only_selected_files`，仅在临时目录创建文件） |
+| `npm run test` / `npm run build`（V0.6.0 阶段七-B） | 通过（45 tests；构建成功） |
+| 清理预览逐文件勾选与隔离区容量（V0.6.0 阶段七-B） | 待验证（需在真实 Tauri 窗口勾选部分文件执行隔离，确认未勾选文件仍在原位置，并核对隔离区占用 / 上限显示） |
 | 全局搜索真实窗口（V0.6.0 阶段四） | 通过：全盘索引 1,414,583 文件 / 232,794 目录 / 896 MB / 枚举 1,369,107 ms；`report` 2543 项 2149 ms；`AGENTS.md` 164 项 836 ms 并命中 `E:\新项目`；「在资源管理器中定位」已打开 `E:\新项目`；取消索引后按钮与统计如实回退（索引不完整 408,369 文件） |
 | 全局搜索重启后读取统计（V0.6.0 阶段四） | 通过：13:57 重建库（1,415,148 文件 / 232,897 目录 / 898 MB / 631,952 ms）重启后先显示「读取索引状态…」，约 8 秒后显示「索引可用」与上述真实统计；旧库无 `meta` 计数时走 `COUNT(*)` 回退 |
 | release 构建与打包（V0.5.0） | 通过：`filemind.exe` 与 `FileMind_0.5.0_x64-setup.exe`（3.23 MiB，NSIS/x64） |
@@ -271,11 +287,11 @@
 ## 下一步
 
 1. 在真实 Tauri 窗口内验收阶段六：按 Alt+Space 唤起浮窗、输入自然语言检索、Enter 打开 / Ctrl+Enter 定位 / Esc 隐藏，并确认热键被占用时界面如实显示注册失败原因。
-2. 在真实 Tauri 窗口内，用 `%TEMP%\FileMindCleanupTest` 下的自建文件完成一次人工验收：扫描 → 预览 → 隔离 → 恢复 → 永久删除，确认进度、日志与失败提示；禁止触碰用户真实文件。
-3. 阶段七-B：支持清理预览中逐文件取消勾选（当前粒度为缓存位置根目录），并补充隔离区容量上限与自动清理策略。
-4. 在真实 Tauri 窗口内验收重复文件识别：选择自建临时目录 → 暂停 / 取消 → 展开分组 → 移入隔离区 → 在「清理」页恢复。
-5. 用有效的服务商凭据在真实 Tauri 窗口完成端到端对话验证，并补充流式输出。
-6. 将同类文件聚合问题合并为单次批量请求，减少重复上下文开销。
-7. 接入 USN（`FSCTL_ENUM_USN_DATA`）/ MFT 快路径，替代 `directory-walk` 全盘重建（当前 1.4M 行约 898 MB、完整重建约 23 分钟），并优化 `search_files` 的 `LIKE` 扫描。
-8. 接入 SMART 只读接口，替换磁盘页「尚未接入」项。
+2. 在真实 Tauri 窗口内，用 `%TEMP%\FileMindCleanupTest` 下的自建文件完成一次人工验收：扫描 → 预览（只勾选部分文件）→ 隔离 → 恢复 → 永久删除，确认未勾选文件未被移动、隔离区占用统计正确、日志与失败提示如实；禁止触碰用户真实文件。
+3. 在真实 Tauri 窗口内验收重复文件识别：选择自建临时目录 → 暂停 / 取消 → 展开分组 → 移入隔离区 → 在「清理」页恢复。
+4. 用有效的服务商凭据在真实 Tauri 窗口完成端到端对话验证，并补充流式输出。
+5. 将同类文件聚合问题合并为单次批量请求，减少重复上下文开销。
+6. 接入 USN（`FSCTL_ENUM_USN_DATA`）/ MFT 快路径，替代 `directory-walk` 全盘重建（当前 1.4M 行约 898 MB、完整重建约 23 分钟），并优化 `search_files` 的 `LIKE` 扫描。
+7. 接入 SMART 只读接口，替换磁盘页「尚未接入」项。
+8. 阶段八：真实动效核查（导航 / 页面过渡 / 数据过渡 + `prefers-reduced-motion`）、性能实测（不得虚构数据）、`npm run tauri build` 产出 EXE 并在打包后窗口复验。
 9. 补齐 Windows 发布流水线（签名、版本号、自动构建 EXE）。

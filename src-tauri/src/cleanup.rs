@@ -757,6 +757,58 @@ struct Manifest {
     failures: Vec<ManifestFailure>,
 }
 
+/// 隔离区容量上限：超过后拒绝新的清理，必须先恢复或永久删除已有批次。
+const QUARANTINE_LIMIT_BYTES: u64 = 20 * 1024 * 1024 * 1024;
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct QuarantineUsage {
+    pub used_bytes: u64,
+    pub limit_bytes: u64,
+    pub batch_count: u64,
+    pub item_count: u64,
+}
+
+fn human_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["B", "KB", "MB", "GB"];
+    let mut value = bytes as f64;
+    let mut unit = 0usize;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{} {}", bytes, UNITS[unit])
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
+    }
+}
+
+/// 统计隔离区中仍可恢复的条目占用（只读，不修改清单）。
+fn quarantine_usage_in(root: &Path) -> QuarantineUsage {
+    let mut usage = QuarantineUsage {
+        used_bytes: 0,
+        limit_bytes: QUARANTINE_LIMIT_BYTES,
+        batch_count: 0,
+        item_count: 0,
+    };
+    let Ok(entries) = fs::read_dir(root) else {
+        return usage;
+    };
+    for entry in entries.flatten() {
+        let manifest_path = entry.path().join("manifest.json");
+        let Ok(manifest) = read_manifest(&manifest_path) else {
+            continue;
+        };
+        usage.batch_count += 1;
+        for item in manifest.items.iter().filter(|item| item.status == "quarantined") {
+            usage.item_count += 1;
+            usage.used_bytes = usage.used_bytes.saturating_add(item.allocated_bytes);
+        }
+    }
+    usage
+}
+
 fn quarantine_root(app: &AppHandle) -> Result<PathBuf, String> {
     let base = app
         .path()
@@ -919,6 +971,7 @@ fn execute_roots_core(
     roots: &[String],
     quarantine: &Path,
     app: Option<&AppHandle>,
+    include: Option<&HashSet<String>>,
 ) -> Result<CleanupReport, String> {
     let batch_id = format!("cleanup-{}", now_ms());
     let batch_dir = quarantine.join(&batch_id);
@@ -1003,6 +1056,14 @@ fn execute_roots_core(
                     skipped_files += 1;
                     result.skipped_files += 1;
                     continue;
+                }
+                // 预览中逐项勾选：只移动用户显式保留在清单里的文件
+                if let Some(allowed) = include {
+                    if !allowed.contains(&normalize(&child)) {
+                        skipped_files += 1;
+                        result.skipped_files += 1;
+                        continue;
+                    }
                 }
                 queue.push(PendingFile {
                     root: raw.clone(),
@@ -1571,9 +1632,41 @@ pub fn cleanup_plan(roots: Vec<String>) -> Result<CleanupPlan, String> {
 }
 
 #[tauri::command]
-pub fn cleanup_execute(app: AppHandle, roots: Vec<String>) -> Result<CleanupReport, String> {
+pub fn cleanup_execute(
+    app: AppHandle,
+    roots: Vec<String>,
+    include: Option<Vec<String>>,
+) -> Result<CleanupReport, String> {
     let quarantine = quarantine_root(&app)?;
-    execute_roots_core(&roots, &quarantine, Some(&app))
+    let usage = quarantine_usage_in(&quarantine);
+    if usage.used_bytes >= usage.limit_bytes {
+        return Err(format!(
+            "隔离区已占用 {}，达到上限 {}；请先在「清理」页恢复或永久删除已有批次。",
+            human_bytes(usage.used_bytes),
+            human_bytes(usage.limit_bytes)
+        ));
+    }
+    let allow = match include {
+        Some(paths) => {
+            if paths.is_empty() {
+                return Err("未选择任何文件，已取消执行".to_string());
+            }
+            Some(
+                paths
+                    .iter()
+                    .map(|path| normalize(Path::new(path)))
+                    .collect::<HashSet<String>>(),
+            )
+        }
+        None => None,
+    };
+    execute_roots_core(&roots, &quarantine, Some(&app), allow.as_ref())
+}
+
+#[tauri::command]
+pub fn cleanup_quarantine_usage(app: AppHandle) -> Result<QuarantineUsage, String> {
+    let quarantine = quarantine_root(&app)?;
+    Ok(quarantine_usage_in(&quarantine))
 }
 
 #[tauri::command]
@@ -1639,7 +1732,7 @@ mod tests {
     }
 
     fn execute_for_test(roots: &[String], quarantine: &Path) -> CleanupReport {
-        execute_roots_core(roots, quarantine, None).expect("执行隔离清理")
+        execute_roots_core(roots, quarantine, None, None).expect("执行隔离清理")
     }
 
     #[test]
@@ -1679,6 +1772,43 @@ mod tests {
         assert!(classify(&cache.join("Cookies")).is_err());
         assert!(classify(&cache.join("private.pem")).is_err());
         assert!(classify(&cache.join("plain.tmp")).is_ok());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn include_filter_moves_only_selected_files() {
+        let root = test_root("include");
+        let cache = root.join("cache");
+        write_file(&cache.join("keep.txt"), b"keep");
+        write_file(&cache.join("move.txt"), b"move");
+        let quarantine = root.join("quarantine");
+        let include: HashSet<String> = [normalize(&cache.join("move.txt"))].into_iter().collect();
+
+        let report = execute_roots_core(
+            &[cache.to_string_lossy().into_owned()],
+            &quarantine,
+            None,
+            Some(&include),
+        )
+        .expect("按清单执行隔离清理");
+
+        assert_eq!(report.moved_files, 1);
+        assert_eq!(report.skipped_files, 1);
+        assert!(cache.join("keep.txt").is_file(), "未勾选的文件必须保留");
+        assert!(!cache.join("move.txt").exists());
+
+        let usage = quarantine_usage_in(&quarantine);
+        assert_eq!(usage.batch_count, 1);
+        assert_eq!(usage.item_count, 1);
+        assert!(usage.used_bytes > 0);
+        assert_eq!(usage.limit_bytes, QUARANTINE_LIMIT_BYTES);
+
+        let restored = restore_batch_core(&report.batch_id, &quarantine).expect("恢复隔离批次");
+        assert_eq!(restored.restored_files, 1);
+        let after = quarantine_usage_in(&quarantine);
+        assert_eq!(after.item_count, 0);
+        assert_eq!(after.used_bytes, 0, "恢复后不应继续占用隔离额度");
 
         let _ = fs::remove_dir_all(&root);
     }

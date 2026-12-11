@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Eraser,
   FolderPlus,
+  HardDrive,
   RefreshCw,
   RotateCcw,
   Search,
@@ -34,6 +35,7 @@ import {
   cleanupExecute,
   cleanupPlan,
   cleanupPurge,
+  cleanupQuarantineUsage,
   cleanupRestore,
   cleanupScan,
   onCleanupProgress,
@@ -42,6 +44,7 @@ import {
   type CleanupPlan,
   type CleanupProgress,
   type PlanRoot,
+  type QuarantineUsage,
   type RealCleanupReport,
 } from "@/services/cleanup";
 
@@ -54,6 +57,9 @@ const filters: { value: Filter; label: string }[] = [
   { value: "caution", label: "谨慎" },
   { value: "risky", label: "受保护" },
 ];
+
+/** 预览对话框最多逐行展示的文件数；勾选状态仍覆盖预览里的全部文件。 */
+const PREVIEW_ROWS = 200;
 
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
@@ -97,9 +103,12 @@ export function RealCleanup() {
   const [query, setQuery] = useState("");
   const [plan, setPlan] = useState<CleanupPlan | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [includePaths, setIncludePaths] = useState<Set<string>>(new Set());
   const [progress, setProgress] = useState<CleanupProgress | null>(null);
   const [report, setReport] = useState<RealCleanupReport | null>(null);
   const [batches, setBatches] = useState<CleanupBatch[]>([]);
+  const [usage, setUsage] = useState<QuarantineUsage | null>(null);
+  const [usageError, setUsageError] = useState(false);
   const [batchBusy, setBatchBusy] = useState<string | null>(null);
   const [purgeTarget, setPurgeTarget] = useState<CleanupBatch | null>(null);
   const [purgeConfirmed, setPurgeConfirmed] = useState(false);
@@ -113,9 +122,24 @@ export function RealCleanup() {
     }
   }, []);
 
+  const loadUsage = useCallback(async () => {
+    try {
+      setUsage(await cleanupQuarantineUsage());
+      setUsageError(false);
+    } catch {
+      // 浏览器预览环境没有真实隔离区；保留「不可用」提示，不用假数据填充
+      setUsage(null);
+      setUsageError(true);
+    }
+  }, []);
+
+  const refreshQuarantine = useCallback(async () => {
+    await Promise.all([loadBatches(), loadUsage()]);
+  }, [loadBatches, loadUsage]);
+
   useEffect(() => {
-    void loadBatches();
-  }, [loadBatches]);
+    void refreshQuarantine();
+  }, [refreshQuarantine]);
 
   useEffect(() => {
     let active = true;
@@ -202,6 +226,13 @@ export function RealCleanup() {
     visible.length > 0 && visible.filter((item) => !item.blockedReason).every((item) => selected.has(item.id));
   const someVisibleSelected = visible.some((item) => selected.has(item.id));
 
+  const planFiles = plan?.files ?? [];
+  const planAllowed = planFiles.filter((file) => !file.protectedReason);
+  const planSelected = planAllowed.filter((file) => includePaths.has(file.path));
+  const planSelectedBytes = planSelected.reduce((sum, file) => sum + file.allocatedBytes, 0);
+  const allPlanSelected = planAllowed.length > 0 && planSelected.length === planAllowed.length;
+  const somePlanSelected = planSelected.length > 0 && !allPlanSelected;
+
   const toggleAll = (checked: boolean) => {
     if (phase !== "ready") return;
     const next = new Set(selected);
@@ -223,13 +254,32 @@ export function RealCleanup() {
     setSelected(next);
   };
 
+  const togglePlanFile = (path: string, checked: boolean) => {
+    setIncludePaths((prev) => {
+      const next = new Set(prev);
+      if (checked) next.add(path);
+      else next.delete(path);
+      return next;
+    });
+  };
+
+  const togglePlanAll = (checked: boolean) => {
+    setIncludePaths(checked ? new Set(planAllowed.map((file) => file.path)) : new Set());
+  };
+
   const openPreview = async () => {
     if (selectedCandidates.length === 0 || phase !== "ready") return;
     setPhase("previewing");
     setPlan(null);
+    setIncludePaths(new Set());
     setPreviewOpen(true);
     try {
-      setPlan(await cleanupPlan(selectedCandidates.map((item) => item.path)));
+      const nextPlan = await cleanupPlan(selectedCandidates.map((item) => item.path));
+      setPlan(nextPlan);
+      // 默认勾选全部可隔离文件；受保护文件始终不可选
+      setIncludePaths(
+        new Set(nextPlan.files.filter((file) => !file.protectedReason).map((file) => file.path)),
+      );
       setPhase("ready");
     } catch (error) {
       setPreviewOpen(false);
@@ -240,14 +290,22 @@ export function RealCleanup() {
 
   const executeCleanup = async () => {
     if (selectedCandidates.length === 0) return;
+    const include = planAllowed
+      .filter((file) => includePaths.has(file.path))
+      .map((file) => file.path);
+    if (include.length === 0) return;
     setPreviewOpen(false);
     setPhase("cleaning");
     setProgress({ batchId: "", processed: 0, total: 0, currentPath: "", quarantinedBytes: 0, failed: 0 });
     runningRef.current = true;
     try {
-      const result = await cleanupExecute(selectedCandidates.map((item) => item.path));
+      const result = await cleanupExecute(
+        selectedCandidates.map((item) => item.path),
+        include,
+      );
       setReport(result);
       setSelected(new Set());
+      setIncludePaths(new Set());
       setPhase("result");
       // 隔离完成后重新枚举剩余缓存位置，结果卡片保持显示
       runningRef.current = false;
@@ -256,7 +314,7 @@ export function RealCleanup() {
       } catch {
         // 重新枚举失败不影响本次隔离结果
       }
-      await loadBatches();
+      await refreshQuarantine();
       if (result.failedFiles > 0) {
         toast(
           "部分文件已隔离",
@@ -283,7 +341,7 @@ export function RealCleanup() {
     setBatchBusy(batch.batchId);
     try {
       const result = await cleanupRestore(batch.batchId);
-      await loadBatches();
+      await refreshQuarantine();
       if (result.failedFiles > 0) {
         toast(
           "部分文件未恢复",
@@ -308,7 +366,7 @@ export function RealCleanup() {
     setBatchBusy(target.batchId);
     try {
       const result = await cleanupPurge(target.batchId, true);
-      await loadBatches();
+      await refreshQuarantine();
       toast(
         "已永久删除",
         `删除 ${result.deletedFiles} 个文件，实际释放 ${formatBytes(result.freedBytes)}。此操作不可恢复。`,
@@ -579,8 +637,10 @@ export function RealCleanup() {
 
       <QuarantinePanel
         batches={batches}
+        usage={usage}
+        usageError={usageError}
         busy={batchBusy}
-        onRefresh={loadBatches}
+        onRefresh={() => void refreshQuarantine()}
         onRestore={restoreBatch}
         onPurge={(batch) => {
           setPurgeTarget(batch);
@@ -595,12 +655,12 @@ export function RealCleanup() {
         title="清理前预览"
         description={
           plan
-            ? `将隔离 ${plan.totalFiles - plan.protectedFiles} 个文件，占用 ${formatBytes(
-                plan.allocatedBytes - plan.protectedBytes,
+            ? `已选择 ${planSelected.length.toLocaleString("zh-CN")} 个文件，预计占用 ${formatBytes(
+                planSelectedBytes,
               )}；受保护文件 ${plan.protectedFiles} 个会被跳过。`
             : "正在生成预览…"
         }
-        width={620}
+        width={640}
         footer={
           <>
             <Button variant="ghost" onClick={() => setPreviewOpen(false)}>
@@ -609,7 +669,7 @@ export function RealCleanup() {
             <Button
               variant="primary"
               icon={<Eraser />}
-              disabled={!plan || plan.totalFiles - plan.protectedFiles === 0}
+              disabled={!plan || planSelected.length === 0}
               onClick={executeCleanup}
             >
               移入隔离区
@@ -623,15 +683,16 @@ export function RealCleanup() {
           <div className="space-y-2.5">
             <div className="grid grid-cols-3 gap-2">
               <div className="rounded-[7px] border border-line bg-panel-alt px-2.5 py-2">
-                <div className="text-[10.5px] text-ink-3">待隔离文件</div>
+                <div className="text-[10.5px] text-ink-3">已选文件</div>
                 <div className="num mt-0.5 text-[13px] font-medium text-ink">
-                  {(plan.totalFiles - plan.protectedFiles).toLocaleString("zh-CN")}
+                  {planSelected.length.toLocaleString("zh-CN")}
+                  <span className="text-[10.5px] font-normal text-ink-3"> / {planAllowed.length.toLocaleString("zh-CN")}</span>
                 </div>
               </div>
               <div className="rounded-[7px] border border-line bg-panel-alt px-2.5 py-2">
-                <div className="text-[10.5px] text-ink-3">可恢复大小</div>
+                <div className="text-[10.5px] text-ink-3">已选可恢复大小</div>
                 <div className="num mt-0.5 text-[13px] font-medium text-ink">
-                  {formatBytes(plan.allocatedBytes - plan.protectedBytes)}
+                  {formatBytes(planSelectedBytes)}
                 </div>
               </div>
               <div className="rounded-[7px] border border-line bg-panel-alt px-2.5 py-2">
@@ -643,27 +704,73 @@ export function RealCleanup() {
             </div>
 
             <div className="rounded-[7px] border border-line">
-              <div className="flex items-center justify-between border-b border-line-soft px-2.5 py-1.5 text-[10.5px] text-ink-3">
-                <span>文件明细（最多显示 80 条）</span>
-                <span>
-                  {plan.truncated ? "列表已截断，执行时会处理全部文件" : `共 ${plan.totalFiles} 条`}
+              <div className="flex items-center justify-between gap-3 border-b border-line-soft px-2.5 py-1.5 text-[10.5px] text-ink-3">
+                <label className="flex items-center gap-1.5">
+                  <Checkbox
+                    checked={allPlanSelected}
+                    indeterminate={somePlanSelected}
+                    onChange={togglePlanAll}
+                    label="全选预览文件"
+                  />
+                  <span>全选</span>
+                </label>
+                <span className="truncate">
+                  显示前 {Math.min(plan.files.length, PREVIEW_ROWS)} 条 · 预览共 {plan.files.length} 条
+                  {plan.files.length > PREVIEW_ROWS ? " · 未显示的行沿用当前勾选状态" : ""}
                 </span>
               </div>
               <div className="max-h-[220px] overflow-y-auto scroll-thin p-1.5">
-                {plan.files.slice(0, 80).map((file) => (
-                  <div
-                    key={file.path}
-                    className="flex items-center justify-between gap-3 rounded-[5px] px-1.5 py-1 text-[11px] hover:bg-hover"
-                  >
-                    <span className="truncate text-ink-2">{file.path}</span>
-                    <span className="num shrink-0 text-ink-3">{formatBytes(file.sizeBytes)}</span>
-                  </div>
-                ))}
+                {plan.files.slice(0, PREVIEW_ROWS).map((file) => {
+                  const blocked = Boolean(file.protectedReason);
+                  const checked = !blocked && includePaths.has(file.path);
+                  return (
+                    <div
+                      key={file.path}
+                      className={cn(
+                        "flex items-center gap-2 rounded-[5px] px-1.5 py-1 text-[11px] hover:bg-hover",
+                        blocked && "opacity-70",
+                      )}
+                      onClick={() => {
+                        if (!blocked) togglePlanFile(file.path, !checked);
+                      }}
+                    >
+                      {blocked ? (
+                        <span
+                          aria-hidden
+                          className="inline-block size-[15px] shrink-0 rounded-[4px] border border-dashed border-line-strong bg-panel-alt"
+                        />
+                      ) : (
+                        <Checkbox
+                          checked={checked}
+                          onChange={(value) => togglePlanFile(file.path, value)}
+                          label={`选择 ${file.path}`}
+                        />
+                      )}
+                      <span className="min-w-0 flex-1 truncate text-ink-2">{file.path}</span>
+                      {blocked ? (
+                        <span className="shrink-0 text-[10px] text-danger">受保护</span>
+                      ) : null}
+                      <span className="num shrink-0 text-ink-3">{formatBytes(file.sizeBytes)}</span>
+                    </div>
+                  );
+                })}
                 {plan.files.length === 0 ? (
                   <div className="px-2 py-4 text-center text-[11px] text-ink-3">没有可隔离的文件。</div>
                 ) : null}
               </div>
             </div>
+
+            {plan.truncated ? (
+              <div className="rounded-[7px] border border-warning/25 bg-warning-soft px-2.5 py-2 text-[10.5px] leading-relaxed text-ink-2">
+                <div className="flex items-center gap-1.5 font-medium text-warning">
+                  <AlertTriangle className="size-3.5" />
+                  预览清单已达上限（最多 {plan.files.length} 条）
+                </div>
+                <div className="mt-0.5">
+                  未列出的文件本次不会被移动，仍保留在原位置；可缩小目录范围或分批清理。
+                </div>
+              </div>
+            ) : null}
 
             {plan.protectedExamples.length > 0 ? (
               <div className="rounded-[7px] border border-warning/25 bg-warning-soft px-2.5 py-2">
@@ -811,17 +918,25 @@ function ResultCard({ report, onRescan }: { report: RealCleanupReport; onRescan:
 
 function QuarantinePanel({
   batches,
+  usage,
+  usageError,
   busy,
   onRefresh,
   onRestore,
   onPurge,
 }: {
   batches: CleanupBatch[];
+  usage: QuarantineUsage | null;
+  usageError: boolean;
   busy: string | null;
   onRefresh: () => void;
   onRestore: (batch: CleanupBatch) => void;
   onPurge: (batch: CleanupBatch) => void;
 }) {
+  const ratio = usage && usage.limitBytes > 0 ? Math.min(1, usage.usedBytes / usage.limitBytes) : 0;
+  const full = Boolean(usage && usage.limitBytes > 0 && usage.usedBytes >= usage.limitBytes);
+  const near = Boolean(usage && !full && ratio >= 0.8);
+
   return (
     <Panel>
       <PanelHeader
@@ -833,6 +948,37 @@ function QuarantinePanel({
           </Button>
         }
       />
+      <div className="border-b border-line-soft px-4 py-2">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-[11px] text-ink-3">
+          <span className="flex items-center gap-1.5">
+            <HardDrive className="size-3.5" />
+            隔离区占用
+            <span className="num font-medium text-ink">
+              {usage ? formatBytes(usage.usedBytes) : "—"}
+            </span>
+            <span>/ 上限 {usage ? formatBytes(usage.limitBytes) : "—"}</span>
+          </span>
+          <span className={cn(full ? "text-danger" : near ? "text-warning" : "text-ink-3")}>
+            {usage
+              ? full
+                ? "已达上限：新的清理会被拒绝，请先恢复或永久删除已有批次"
+                : near
+                  ? "已接近上限，建议先恢复或永久删除不再需要的批次"
+                  : `${usage.itemCount} 个文件 · ${usage.batchCount} 个批次`
+              : usageError
+                ? "占用统计不可用（需要桌面端）"
+                : "正在读取占用…"}
+          </span>
+        </div>
+        {usage ? (
+          <Progress
+            className="mt-1.5"
+            value={ratio * 100}
+            tone={full ? "danger" : near ? "warning" : "brand"}
+            height={4}
+          />
+        ) : null}
+      </div>
       {batches.length === 0 ? (
         <EmptyState
           icon={<ShieldCheck />}

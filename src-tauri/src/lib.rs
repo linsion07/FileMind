@@ -59,6 +59,7 @@ pub fn run() {
             cleanup::cleanup_scan,
             cleanup::cleanup_plan,
             cleanup::cleanup_execute,
+            cleanup::cleanup_quarantine_usage,
             cleanup::cleanup_batches,
             cleanup::cleanup_restore,
             cleanup::cleanup_purge,

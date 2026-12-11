@@ -4,6 +4,16 @@
 
 ## [未发布] - V0.6.0 开发中
 
+### 新增（阶段七-B：清理预览逐文件勾选与隔离区容量）
+
+- `cleanup.rs` 的 `execute_roots_core` 增加 `include` 白名单参数：只有用户在预览中显式勾选的路径才会被移动，未勾选文件计入 `skippedFiles` 并保留在原位置；执行时仍逐项复检保护规则与重解析点，保持「预览先行、默认隔离、不永久删除」。
+- `cleanup_execute` 新增可选 `include`：空数组直接返回「未选择任何文件，已取消执行」，避免误触发全量隔离。
+- 新增隔离区容量上限（20 GiB）与只读命令 `cleanup_quarantine_usage`（占用 / 上限 / 批次数 / 文件数，只累计 `manifest.json` 中仍处于 `quarantined` 状态的占用）；达到上限时拒绝新的清理并提示先恢复或永久删除，不做自动清理。
+- `src/services/cleanup.ts` 新增 `cleanupExecute(roots, include?)` 与 `cleanupQuarantineUsage()`；页面仍不直接调用 `invoke`。
+- `src/components/RealCleanup.tsx` 预览对话框改为逐文件勾选：默认全选可隔离文件、支持全选 / 取消全选、实时显示已选数量与体积、受保护文件不可勾选并标注原因；预览超过 200 行时说明未显示行沿用当前勾选状态，清单被后端截断时明确提示未列出文件本次不会移动。
+- 隔离区面板新增容量行（占用 / 上限、文件数、批次数与占用进度条）：达到 80% 显示警告，达到上限显示「新的清理会被拒绝」；隔离、恢复、永久删除后自动刷新；浏览器预览环境显示「占用统计不可用（需要桌面端）」，不填充假数据。
+- 新增 Rust 单测 `include_filter_moves_only_selected_files`：在 `%LOCALAPPDATA%\Temp\FileMindCleanupTest-*` 临时目录验证勾选 1/2 文件后只移动 1 个、未勾选文件仍在原位置、隔离区统计为 1 批次 / 1 文件、恢复后占用归零。
+
 ### 新增（阶段七-A：真实重复文件识别）
 
 - 新增 `src-tauri/src/duplicates.rs`：只读遍历（不跟随重解析点、跳过 `$RECYCLE.BIN` 与 `System Volume Information`、忽略空文件与小于阈值文件），按体积分桶后对同体积候选以 1 MiB 分块流式计算 SHA-256 内容指纹，指纹完全一致才成组；新增依赖 `sha2 = "0.10"`（纯 Rust，无需 NASM）。

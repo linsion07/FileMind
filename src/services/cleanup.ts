@@ -154,9 +154,25 @@ export async function cleanupPlan(roots: string[]): Promise<CleanupPlan> {
 }
 
 /** 把选中位置的文件移入可恢复隔离区（默认不永久删除）。 */
-export async function cleanupExecute(roots: string[]): Promise<RealCleanupReport> {
+export async function cleanupExecute(
+  roots: string[],
+  include?: string[],
+): Promise<RealCleanupReport> {
   requireDesktop();
-  return invoke<RealCleanupReport>("cleanup_execute", { roots });
+  return invoke<RealCleanupReport>("cleanup_execute", { roots, include: include ?? null });
+}
+
+export interface QuarantineUsage {
+  usedBytes: number;
+  limitBytes: number;
+  batchCount: number;
+  itemCount: number;
+}
+
+/** 隔离区当前占用与容量上限（只读统计）。 */
+export async function cleanupQuarantineUsage(): Promise<QuarantineUsage> {
+  requireDesktop();
+  return invoke<QuarantineUsage>("cleanup_quarantine_usage");
 }
 
 export async function cleanupBatches(): Promise<CleanupBatch[]> {
