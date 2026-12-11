@@ -2,6 +2,7 @@ mod ai;
 mod analysis;
 mod cleanup;
 mod disks;
+mod duplicates;
 mod fileops;
 mod fs_browse;
 mod quicklaunch;
@@ -45,6 +46,7 @@ pub fn run() {
             scan::set_scan_paused,
             scan::cancel_scan,
             analysis::analyze_directory,
+            duplicates::duplicates_scan,
             ai::ai_list_models,
             ai::ai_test_connection,
             ai::ai_chat,

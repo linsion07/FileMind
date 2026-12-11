@@ -4,6 +4,15 @@
 
 ## [未发布] - V0.6.0 开发中
 
+### 新增（阶段七-A：真实重复文件识别）
+
+- 新增 `src-tauri/src/duplicates.rs`：只读遍历（不跟随重解析点、跳过 `$RECYCLE.BIN` 与 `System Volume Information`、忽略空文件与小于阈值文件），按体积分桶后对同体积候选以 1 MiB 分块流式计算 SHA-256 内容指纹，指纹完全一致才成组；新增依赖 `sha2 = "0.10"`（纯 Rust，无需 NASM）。
+- 报告按可回收空间降序，最多 300 组、每组最多 50 个副本并如实标记 `truncated`；组内按修改时间升序建议保留最早一份，`wastedBytes` 只统计除保留项外的副本占用，附带 `hashedBytes`（比对内容量）与 `elapsedMs`，不把隔离操作算作已释放空间。
+- 新增命令 `duplicates_scan`（复用 `ScanRegistry` 的暂停 / 取消），事件 `duplicates://progress`（读取数 / 待比对 / 已比对 / 组数 / 可回收 / 当前路径 / 错误数 / 暂停态）与 `duplicates://done`（完整报告）；取消时返回部分结果并标记 `cancelled`。
+- 新增 `src/services/duplicates.ts` 与 `src/store/duplicates.ts`：页面不直接调用 `invoke`，事件按任务 ID 过滤，避免上一任务结果串台。
+- 重写 `src/pages/Duplicates.tsx`：目录选择 + 最小体积阈值、进度条与暂停 / 取消、完成统计（组数 / 冗余副本 / 可回收空间 / 已比对内容）、可展开副本明细（体积、占用、修改时间、打开、资源管理器定位）、「选中多余副本」与二次确认后经 `cleanup_trash_paths` 移入隔离区；默认不勾选任何文件，界面注明隔离区占用不等于已释放，永久删除仍需在「清理」页显式确认。
+- 新增 Rust 单测 `groups_identical_content_only` / `reports_empty_when_no_candidates`：只在 `%LOCALAPPDATA%\Temp\FileMindDuplicatesTest-*` 临时目录创建文件，验证内容一致成组、同体积不同内容不误判、空文件与小文件被忽略，结束后清理临时目录。
+
 ### 新增（阶段六：Alt+Space 浮窗与自然语言搜索）
 
 - 新增 `src-tauri/src/quicklaunch.rs`：`RegisterHotKey(null, id, MOD_ALT | MOD_NOREPEAT, VK_SPACE)` 注册全局热键，专用线程 `GetMessageW` 消息循环处理 `WM_HOTKEY`，退出时 `UnregisterHotKey`；`QuickState` 记录注册结果，`QuickStatus { hotkey, registered, error }` 供界面如实展示失败原因（热键被其他程序占用时不静默）。
