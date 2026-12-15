@@ -54,6 +54,7 @@
 - 前端并发守卫：`RealFilesBrowser.tsx` 用 `loadSequence` 令牌丢弃过期目录响应；`store/devices.ts` 复用 in-flight 卷读取 Promise；`pages/Overview.tsx` 改用 `useVolumes()` 单一数据源并复用 `refresh`；`RealStoragePanel.tsx` 用 `loadingRef` / `taskRef.current` 阻止重复刷新与重复启动扫描；`RealCleanup.tsx` 用 `scanningRef` 阻止重复扫描与目录选择并在 `finally` 复位；`store/search.ts` 用 `searchRequestId` 只接收最后一次检索结果，`refreshStats` 复用并发请求。
 - 验证：`npm run typecheck` 通过；`npm run test` 45 passed；`npm run build` 通过；`cargo check --target x86_64-pc-windows-msvc` 通过；`cargo test --lib --target x86_64-pc-windows-msvc` 18 passed / 3 ignored。
 - 未在真实 Tauri 窗口做本轮卡死的交互复现与帧级性能复测，文档不宣称「已通过人工验收」；发布安装包已用本次改动重新构建。
+- 发布：GitHub Release `v0.6.0`（https://github.com/linsion07/FileMind/releases/tag/v0.6.0 ）上传 `Setup.exe`（305,362,432 字节，sha256 `B206644B8B5F3E2C75DB0457E2276155095D7332AD510FF6BB0DE20FD87F2142`，sourceCommit `0115aa6`）与 `Setup.exe.json`；远程此前没有任何 Release / tag 资产，本地旧版 NSIS 安装包（0.2.0 / 0.5.0 / 0.6.0）已删除。
 
 ### 2026-12-11 · V0.6.0 安装器替换与真实窗口全量验收
 
