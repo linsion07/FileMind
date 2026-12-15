@@ -1129,10 +1129,23 @@ fn collect_stats(path: &Path) -> Result<IndexStats, String> {
 }
 
 #[tauri::command]
-pub fn index_build(
+pub async fn index_build(
     app: AppHandle,
     registry: State<'_, ScanRegistry>,
     watch: State<'_, IndexWatchRegistry>,
+    roots: Vec<String>,
+) -> Result<String, String> {
+    let registry = registry.inner().clone();
+    let watch = watch.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || index_build_sync(app, registry, watch, roots))
+        .await
+        .map_err(|error| format!("无法开始建索引：{error}"))?
+}
+
+fn index_build_sync(
+    app: AppHandle,
+    registry: ScanRegistry,
+    watch: IndexWatchRegistry,
     roots: Vec<String>,
 ) -> Result<String, String> {
     if roots.is_empty() {
@@ -1157,8 +1170,8 @@ pub fn index_build(
 
     let thread_app = app.clone();
     let thread_id = task_id.clone();
-    let thread_registry = registry.inner().clone();
-    let thread_watch = watch.inner().clone();
+    let thread_registry = registry.clone();
+    let thread_watch = watch.clone();
     std::thread::spawn(move || {
         let started = Instant::now();
         let mut result = IndexBuildResult {
@@ -1566,9 +1579,20 @@ fn indexed_roots(db_path: &Path) -> Vec<String> {
 }
 
 #[tauri::command]
-pub fn index_watch_start(
+pub async fn index_watch_start(
     app: AppHandle,
     registry: State<'_, IndexWatchRegistry>,
+    roots: Option<Vec<String>>,
+) -> Result<IndexWatchStatus, String> {
+    let registry = registry.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || index_watch_start_sync(app, registry, roots))
+        .await
+        .map_err(|error| format!("启动实时监听失败：{error}"))?
+}
+
+fn index_watch_start_sync(
+    app: AppHandle,
+    registry: IndexWatchRegistry,
     roots: Option<Vec<String>>,
 ) -> Result<IndexWatchStatus, String> {
     let db_path = database_path(&app)?;
@@ -1579,7 +1603,7 @@ pub fn index_watch_start(
     if targets.is_empty() {
         return Err("索引尚未建立，没有可监听的根目录".to_string());
     }
-    Ok(start_watch(&app, registry.inner(), &db_path, targets))
+    Ok(start_watch(&app, &registry, &db_path, targets))
 }
 
 #[tauri::command]
@@ -1621,13 +1645,30 @@ pub fn index_cancel(registry: State<'_, ScanRegistry>, task_id: String) -> bool 
 }
 
 #[tauri::command]
-pub fn index_stats(app: AppHandle) -> Result<IndexStats, String> {
+pub async fn index_stats(app: AppHandle) -> Result<IndexStats, String> {
+    tauri::async_runtime::spawn_blocking(move || index_stats_sync(app))
+        .await
+        .map_err(|error| format!("读取索引状态失败：{error}"))?
+}
+
+fn index_stats_sync(app: AppHandle) -> Result<IndexStats, String> {
     let path = database_path(&app)?;
     collect_stats(&path)
 }
 
 #[tauri::command]
-pub fn search_files(
+pub async fn search_files(
+    app: AppHandle,
+    query: String,
+    limit: Option<u32>,
+    filters: Option<SearchFilters>,
+) -> Result<SearchResponse, String> {
+    tauri::async_runtime::spawn_blocking(move || search_files_sync(app, query, limit, filters))
+        .await
+        .map_err(|error| format!("检索失败：{error}"))?
+}
+
+fn search_files_sync(
     app: AppHandle,
     query: String,
     limit: Option<u32>,

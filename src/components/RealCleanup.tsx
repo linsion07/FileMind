@@ -113,6 +113,7 @@ export function RealCleanup() {
   const [purgeTarget, setPurgeTarget] = useState<CleanupBatch | null>(null);
   const [purgeConfirmed, setPurgeConfirmed] = useState(false);
   const runningRef = useRef(false);
+  const scanningRef = useRef(false);
 
   const loadBatches = useCallback(async () => {
     try {
@@ -158,7 +159,8 @@ export function RealCleanup() {
   }, []);
 
   const startScan = useCallback(async () => {
-    if (runningRef.current) return;
+    if (runningRef.current || scanningRef.current) return;
+    scanningRef.current = true;
     setPhase("scanning");
     setCandidates([]);
     setSelected(new Set());
@@ -173,14 +175,17 @@ export function RealCleanup() {
     } catch (error) {
       setPhase("idle");
       toast("扫描缓存位置失败", error instanceof Error ? error.message : String(error), "danger");
+    } finally {
+      scanningRef.current = false;
     }
   }, []);
 
   const addDirectory = useCallback(async () => {
-    if (runningRef.current) return;
+    if (runningRef.current || scanningRef.current) return;
     try {
       const picked = await open({ directory: true, multiple: false, title: "选择要预览的缓存目录" });
       if (typeof picked !== "string") return;
+      scanningRef.current = true;
       const nextPlan = await cleanupPlan([picked]);
       const root = nextPlan.roots[0];
       if (!root) return;
@@ -194,6 +199,8 @@ export function RealCleanup() {
       }
     } catch (error) {
       toast("添加目录失败", error instanceof Error ? error.message : String(error), "danger");
+    } finally {
+      scanningRef.current = false;
     }
   }, []);
 
@@ -308,7 +315,6 @@ export function RealCleanup() {
       setIncludePaths(new Set());
       setPhase("result");
       // 隔离完成后重新枚举剩余缓存位置，结果卡片保持显示
-      runningRef.current = false;
       try {
         setCandidates(await cleanupScan());
       } catch {

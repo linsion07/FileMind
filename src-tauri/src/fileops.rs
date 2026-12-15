@@ -187,7 +187,13 @@ pub struct TransferReport {
 }
 
 #[tauri::command]
-pub fn open_path(path: String) -> Result<(), String> {
+pub async fn open_path(path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || open_path_sync(path))
+        .await
+        .map_err(|error| format!("打开文件失败：{error}"))?
+}
+
+fn open_path_sync(path: String) -> Result<(), String> {
     let target = guard(&path)?;
     if !target.exists() {
         return Err("文件已不存在".to_string());
@@ -211,7 +217,13 @@ pub fn open_path(path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn reveal_path(path: String) -> Result<(), String> {
+pub async fn reveal_path(path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || reveal_path_sync(path))
+        .await
+        .map_err(|error| format!("定位文件失败：{error}"))?
+}
+
+fn reveal_path_sync(path: String) -> Result<(), String> {
     let target = guard(&path)?;
     if !target.exists() {
         return Err("文件已不存在".to_string());
@@ -367,13 +379,17 @@ fn transfer(paths: &[String], target_dir: &str, moving: bool) -> Result<Transfer
 }
 
 #[tauri::command]
-pub fn copy_entries(paths: Vec<String>, target_dir: String) -> Result<TransferReport, String> {
-    transfer(&paths, &target_dir, false)
+pub async fn copy_entries(paths: Vec<String>, target_dir: String) -> Result<TransferReport, String> {
+    tauri::async_runtime::spawn_blocking(move || transfer(&paths, &target_dir, false))
+        .await
+        .map_err(|error| format!("复制失败：{error}"))?
 }
 
 #[tauri::command]
-pub fn move_entries(paths: Vec<String>, target_dir: String) -> Result<TransferReport, String> {
-    transfer(&paths, &target_dir, true)
+pub async fn move_entries(paths: Vec<String>, target_dir: String) -> Result<TransferReport, String> {
+    tauri::async_runtime::spawn_blocking(move || transfer(&paths, &target_dir, true))
+        .await
+        .map_err(|error| format!("移动失败：{error}"))?
 }
 
 #[cfg(test)]

@@ -92,6 +92,9 @@ function messageOf(reason: unknown): string {
   return reason instanceof Error ? reason.message : String(reason);
 }
 
+let searchRequestId = 0;
+let statsPending: Promise<void> | null = null;
+
 export const useSearchStore = create<SearchState>((set, get) => ({
   stats: null,
   statsLoading: false,
@@ -108,15 +111,22 @@ export const useSearchStore = create<SearchState>((set, get) => ({
 
   setQuery: (query) => set({ query }),
 
-  refreshStats: async () => {
-    if (!isDesktop) return;
+  refreshStats: () => {
+    if (!isDesktop) return Promise.resolve();
+    // 索引事件频繁触发统计刷新时复用同一次读取，避免并发排队
+    if (statsPending) return statsPending;
     set({ statsLoading: true });
-    try {
-      const stats = await indexStats();
-      set({ stats, statsLoading: false });
-    } catch (reason) {
-      set({ statsLoading: false, error: messageOf(reason) });
-    }
+    statsPending = indexStats()
+      .then((stats) => {
+        set({ stats, statsLoading: false });
+      })
+      .catch((reason) => {
+        set({ statsLoading: false, error: messageOf(reason) });
+      })
+      .finally(() => {
+        statsPending = null;
+      });
+    return statsPending;
   },
 
   refreshWatch: async () => {
@@ -163,6 +173,8 @@ export const useSearchStore = create<SearchState>((set, get) => ({
       set({ response: null, error: null, lastQuery: null });
       return;
     }
+    // 连续回车 / 点击检索时只接受最后一次请求的结果，旧响应直接丢弃
+    const token = ++searchRequestId;
     set({ searching: true, error: null, lastQuery: raw });
     try {
       const plan = parseQuery(raw);
@@ -177,8 +189,10 @@ export const useSearchStore = create<SearchState>((set, get) => ({
         filesOnly: plan.filesOnly,
         sort: plan.sort,
       });
+      if (searchRequestId !== token) return;
       set({ response, searching: false });
     } catch (reason) {
+      if (searchRequestId !== token) return;
       set({ searching: false, response: null, error: messageOf(reason) });
     }
   },

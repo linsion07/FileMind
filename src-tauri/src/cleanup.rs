@@ -1622,17 +1622,32 @@ fn trash_core(paths: &[String], quarantine: &Path) -> Result<TrashReport, String
 /* ------------------------------------------------------------------ */
 
 #[tauri::command]
-pub fn cleanup_scan() -> Result<Vec<CleanupCandidate>, String> {
-    Ok(discover_candidates())
+pub async fn cleanup_scan() -> Result<Vec<CleanupCandidate>, String> {
+    // 需要统计缓存目录体积，可能扫描大量文件，不能占用窗口主线程
+    tauri::async_runtime::spawn_blocking(|| Ok(discover_candidates()))
+        .await
+        .map_err(|error| format!("扫描缓存位置失败：{error}"))?
 }
 
 #[tauri::command]
-pub fn cleanup_plan(roots: Vec<String>) -> Result<CleanupPlan, String> {
-    Ok(cleanup_plan_inner(&roots))
+pub async fn cleanup_plan(roots: Vec<String>) -> Result<CleanupPlan, String> {
+    tauri::async_runtime::spawn_blocking(move || Ok(cleanup_plan_inner(&roots)))
+        .await
+        .map_err(|error| format!("生成清理预览失败：{error}"))?
 }
 
 #[tauri::command]
-pub fn cleanup_execute(
+pub async fn cleanup_execute(
+    app: AppHandle,
+    roots: Vec<String>,
+    include: Option<Vec<String>>,
+) -> Result<CleanupReport, String> {
+    tauri::async_runtime::spawn_blocking(move || cleanup_execute_sync(app, roots, include))
+        .await
+        .map_err(|error| format!("隔离执行失败：{error}"))?
+}
+
+fn cleanup_execute_sync(
     app: AppHandle,
     roots: Vec<String>,
     include: Option<Vec<String>>,
@@ -1664,24 +1679,48 @@ pub fn cleanup_execute(
 }
 
 #[tauri::command]
-pub fn cleanup_quarantine_usage(app: AppHandle) -> Result<QuarantineUsage, String> {
+pub async fn cleanup_quarantine_usage(app: AppHandle) -> Result<QuarantineUsage, String> {
+    tauri::async_runtime::spawn_blocking(move || cleanup_quarantine_usage_sync(app))
+        .await
+        .map_err(|error| format!("读取隔离区占用失败：{error}"))?
+}
+
+fn cleanup_quarantine_usage_sync(app: AppHandle) -> Result<QuarantineUsage, String> {
     let quarantine = quarantine_root(&app)?;
     Ok(quarantine_usage_in(&quarantine))
 }
 
 #[tauri::command]
-pub fn cleanup_batches(app: AppHandle) -> Result<Vec<CleanupBatch>, String> {
-    list_batches(&app)
+pub async fn cleanup_batches(app: AppHandle) -> Result<Vec<CleanupBatch>, String> {
+    tauri::async_runtime::spawn_blocking(move || list_batches(&app))
+        .await
+        .map_err(|error| format!("读取隔离区批次失败：{error}"))?
 }
 
 #[tauri::command]
-pub fn cleanup_restore(app: AppHandle, batch_id: String) -> Result<RestoreReport, String> {
+pub async fn cleanup_restore(app: AppHandle, batch_id: String) -> Result<RestoreReport, String> {
+    tauri::async_runtime::spawn_blocking(move || cleanup_restore_sync(app, batch_id))
+        .await
+        .map_err(|error| format!("恢复批次失败：{error}"))?
+}
+
+fn cleanup_restore_sync(app: AppHandle, batch_id: String) -> Result<RestoreReport, String> {
     let quarantine = quarantine_root(&app)?;
     restore_batch_core(&batch_id, &quarantine)
 }
 
 #[tauri::command]
-pub fn cleanup_purge(
+pub async fn cleanup_purge(
+    app: AppHandle,
+    batch_id: String,
+    confirm: bool,
+) -> Result<PurgeReport, String> {
+    tauri::async_runtime::spawn_blocking(move || cleanup_purge_sync(app, batch_id, confirm))
+        .await
+        .map_err(|error| format!("永久删除失败：{error}"))?
+}
+
+fn cleanup_purge_sync(
     app: AppHandle,
     batch_id: String,
     confirm: bool,
@@ -1692,7 +1731,16 @@ pub fn cleanup_purge(
 
 /// 文件管理页的安全删除：只把用户显式选择的文件移入可恢复隔离区。
 #[tauri::command]
-pub fn cleanup_trash_paths(app: AppHandle, paths: Vec<String>) -> Result<TrashReport, String> {
+pub async fn cleanup_trash_paths(app: AppHandle, paths: Vec<String>) -> Result<TrashReport, String> {
+    tauri::async_runtime::spawn_blocking(move || cleanup_trash_paths_sync(app, paths))
+        .await
+        .map_err(|error| format!("移入隔离区失败：{error}"))?
+}
+
+fn cleanup_trash_paths_sync(
+    app: AppHandle,
+    paths: Vec<String>,
+) -> Result<TrashReport, String> {
     let quarantine = quarantine_root(&app)?;
     trash_core(&paths, &quarantine)
 }

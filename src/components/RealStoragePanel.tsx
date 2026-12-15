@@ -43,15 +43,18 @@ export function RealStoragePanel() {
   const [summary, setSummary] = useState<ScanSummary | null>(null);
   const [paused, setPaused] = useState(false);
   const taskRef = useRef<string | null>(null);
+  const loadingRef = useRef(false);
 
   const refreshVolumes = useCallback(async () => {
-    if (!isDesktop) return;
+    if (!isDesktop || loadingRef.current) return;
+    loadingRef.current = true;
     setLoadingVolumes(true);
     try {
       setVolumes(await listVolumes());
     } catch (error) {
       toast("读取磁盘失败", error instanceof Error ? error.message : String(error), "danger");
     } finally {
+      loadingRef.current = false;
       setLoadingVolumes(false);
     }
   }, []);
@@ -100,6 +103,8 @@ export function RealStoragePanel() {
   }, []);
 
   const runScan = useCallback(async (root: string) => {
+    // 已有扫描进行中时忽略重复触发，避免多次点击排队启动多个扫描任务
+    if (taskRef.current) return;
     setSummary(null);
     setProgress(null);
     setPaused(false);

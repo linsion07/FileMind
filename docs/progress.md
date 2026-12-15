@@ -1,6 +1,6 @@
 # 开发进度
 
-> 最后更新：2026-12-11 · v0.6.0（安装器替换为 WPF + WiX Setup.exe，并完成真实窗口全量验收）
+> 最后更新：2026-12-15 · v0.6.0（修复多次点击与磁盘分析时的界面「未响应」卡死）
 > 每次完成功能/修复后更新本文件，并与代码一起提交。
 
 ## 仓库
@@ -43,8 +43,17 @@
 | P24 | V0.6.0 阶段七-B：清理预览逐文件勾选与隔离区容量 | 已完成（预览逐文件勾选 + include 白名单执行、隔离区 20 GiB 上限与占用展示；cargo test 18 passed / 前端 45 passed；真实窗口界面待验收） |
 | P25 | V0.6.0 阶段八：动效核查、性能实测与 EXE 构建 | 已完成（动效令牌与 reduced-motion 核查 + 浏览器运行时采样、3 项 release 性能实测、NSIS EXE 0.6.0 产出 4.04 MiB；真实窗口帧级性能与安装包运行待人工验收） |
 | P26 | V0.6.0 安装器替换（WPF Setup + WiX MSI）与真实窗口全量验收 | 已完成（`installer/` 工程接入、NSIS 停用、安装 / 启动 / 卸载 / 重装验收通过；浮窗、重复文件、隔离区恢复、首屏耗时已在真实窗口验证；AI 端到端与签名仍受凭据 / 证书阻塞） |
+| P27 | V0.6.0 稳定性：修复界面未响应卡死 | 已完成（Tauri 阻塞命令全部改为 async + `spawn_blocking`；前端增加请求令牌与并发复用守卫；typecheck / build / 前端 45 passed / Rust 18 passed 通过） |
 
 ## 近期完成（倒序）
+
+### 2026-12-15 · V0.6.0 修复多次点击与磁盘分析时的界面「未响应」
+
+- 根因：Tauri 2 中同步 `#[tauri::command]` 在窗口主线程执行。此前卷枚举（含设备属性 IOCTL / 网络盘查询，且概览页每 10s 轮询）、目录读取、缓存位置扫描与清理预览 / 执行 / 恢复 / 永久删除、索引统计与检索、目录分析 / 重复文件开始扫描、文件打开 / 定位 / 复制 / 移动等命令均为同步函数；分析盘或磁盘繁忙时这些命令阻塞 Win32 消息循环，叠加多次点击并发请求，Windows 判定窗口「未响应」。
+- Rust 后端：`disks.rs`（`list_volumes`）、`fs_browse.rs`（`list_directory`）、`scan.rs`（`start_scan`）、`analysis.rs`（`analyze_directory`）、`duplicates.rs`（`duplicates_scan`）、`cleanup.rs`（`cleanup_scan` / `cleanup_plan` / `cleanup_execute` / `cleanup_quarantine_usage` / `cleanup_batches` / `cleanup_restore` / `cleanup_purge` / `cleanup_trash_paths`）、`search_index.rs`（`index_build` / `index_watch_start` / `index_stats` / `search_files`）、`fileops.rs`（`open_path` / `reveal_path` / `copy_entries` / `move_entries`）全部改为 `pub async fn`，内部用 `tauri::async_runtime::spawn_blocking` 执行原有阻塞逻辑；`State` 先 `inner().clone()` 再移入闭包，原注册表 / 保护规则 / 返回语义保持不变。
+- 前端并发守卫：`RealFilesBrowser.tsx` 用 `loadSequence` 令牌丢弃过期目录响应；`store/devices.ts` 复用 in-flight 卷读取 Promise；`pages/Overview.tsx` 改用 `useVolumes()` 单一数据源并复用 `refresh`；`RealStoragePanel.tsx` 用 `loadingRef` / `taskRef.current` 阻止重复刷新与重复启动扫描；`RealCleanup.tsx` 用 `scanningRef` 阻止重复扫描与目录选择并在 `finally` 复位；`store/search.ts` 用 `searchRequestId` 只接收最后一次检索结果，`refreshStats` 复用并发请求。
+- 验证：`npm run typecheck` 通过；`npm run test` 45 passed；`npm run build` 通过；`cargo check --target x86_64-pc-windows-msvc` 通过；`cargo test --lib --target x86_64-pc-windows-msvc` 18 passed / 3 ignored。
+- 未在真实 Tauri 窗口做本轮卡死的交互复现与帧级性能复测，文档不宣称「已通过人工验收」；发布安装包已用本次改动重新构建。
 
 ### 2026-12-11 · V0.6.0 安装器替换与真实窗口全量验收
 

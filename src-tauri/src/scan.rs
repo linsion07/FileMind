@@ -383,11 +383,18 @@ fn run_scan(
 }
 
 #[tauri::command]
-pub fn start_scan(
+pub async fn start_scan(
     app: AppHandle,
     registry: State<'_, ScanRegistry>,
     root: String,
 ) -> Result<String, String> {
+    let registry = registry.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || start_scan_sync(app, registry, root))
+        .await
+        .map_err(|error| format!("无法开始扫描：{error}"))?
+}
+
+fn start_scan_sync(app: AppHandle, registry: ScanRegistry, root: String) -> Result<String, String> {
     let path = PathBuf::from(&root);
     let metadata = fs::metadata(&path).map_err(|error| format!("无法读取目录：{error}"))?;
     if !metadata.is_dir() {
@@ -400,7 +407,7 @@ pub fn start_scan(
 
     let thread_app = app.clone();
     let thread_id = task_id.clone();
-    let thread_registry = registry.inner().clone();
+    let thread_registry = registry.clone();
     std::thread::spawn(move || {
         let summary = run_scan(&thread_app, &thread_id, &path, &control);
         let _ = thread_app.emit("scan://done", &summary);

@@ -24,8 +24,9 @@ import {
 import { ActivityHeatmap } from "@/components/charts";
 import type { Metric } from "@/data/types";
 import { cn } from "@/lib/utils";
-import { isDesktop, listVolumes, type VolumeInfo } from "@/services/system";
+import { isDesktop } from "@/services/system";
 import { toast, useAppStore } from "@/store/app";
+import { useDeviceStore, useVolumes } from "@/store/devices";
 
 type MetricTone = Metric["deltaTone"];
 
@@ -46,22 +47,13 @@ export default function Overview() {
   const [refreshing, setRefreshing] = useState(false);
   const [query, setQuery] = useState("");
   const [lastRead, setLastRead] = useState("—");
-  const [volumes, setVolumes] = useState<VolumeInfo[]>([]);
+  const volumes = useVolumes();
+  const refreshVolumes = useDeviceStore((state) => state.refresh);
 
   useEffect(() => {
     if (!isDesktop) return;
-    let alive = true;
-    listVolumes()
-      .then((next) => {
-        if (alive) setVolumes(next);
-      })
-      .catch(() => {
-        if (alive) setVolumes([]);
-      });
-    return () => {
-      alive = false;
-    };
-  }, []);
+    void refreshVolumes();
+  }, [refreshVolumes]);
 
   const capacity = useMemo(() => {
     const local = volumes.filter(
@@ -127,14 +119,15 @@ export default function Overview() {
       return;
     }
     setRefreshing(true);
-    listVolumes()
-      .then((next) => {
-        setVolumes(next);
+    void refreshVolumes()
+      .then(() => {
+        const state = useDeviceStore.getState();
+        if (state.error) {
+          toast("刷新失败", state.error, "danger");
+          return;
+        }
         setLastRead("刚刚");
         toast("容量已刷新", "已重新读取真实磁盘卷容量。", "success");
-      })
-      .catch((error: unknown) => {
-        toast("刷新失败", error instanceof Error ? error.message : String(error), "danger");
       })
       .finally(() => setRefreshing(false));
   };

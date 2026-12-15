@@ -33,7 +33,14 @@ fn millis(time: std::io::Result<SystemTime>) -> u64 {
 }
 
 #[tauri::command]
-pub fn list_directory(path: String) -> Result<Vec<DirEntryInfo>, String> {
+pub async fn list_directory(path: String) -> Result<Vec<DirEntryInfo>, String> {
+    // 磁盘繁忙（例如正在分析盘）时读取目录可能明显变慢，放到阻塞线程池执行
+    tauri::async_runtime::spawn_blocking(move || list_directory_inner(path))
+        .await
+        .map_err(|error| format!("读取目录失败：{error}"))?
+}
+
+fn list_directory_inner(path: String) -> Result<Vec<DirEntryInfo>, String> {
     let root = PathBuf::from(&path);
     let reader = fs::read_dir(&root).map_err(|error| format!("无法读取目录：{error}"))?;
 

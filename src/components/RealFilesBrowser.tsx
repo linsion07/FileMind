@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArchiveRestore,
   ChevronRight,
@@ -142,18 +142,23 @@ export function RealFilesBrowser({ rootPath, embedded = false }: RealFilesBrowse
   const [batches, setBatches] = useState<CleanupBatch[]>([]);
   const [batchesLoading, setBatchesLoading] = useState(false);
   const [busyBatch, setBusyBatch] = useState<string | null>(null);
+  const loadSequence = useRef(0);
 
   const loadDirectory = useCallback(async (path: string) => {
+    // 连续点击目录 / 刷新时只接受最后一次请求的结果，避免旧响应覆盖新目录
+    const token = ++loadSequence.current;
     setLoading(true);
     setError(null);
     try {
       const next = await listDirectory(path);
+      if (loadSequence.current !== token) return;
       setEntries(next);
     } catch (reason) {
+      if (loadSequence.current !== token) return;
       setEntries([]);
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
-      setLoading(false);
+      if (loadSequence.current === token) setLoading(false);
     }
   }, []);
 

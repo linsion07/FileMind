@@ -4,6 +4,12 @@
 
 ## [未发布] - V0.6.0 开发中
 
+### 修复（多次点击与磁盘分析时界面未响应）
+
+- 根因：Tauri 2 的同步命令在窗口主线程执行，卷枚举、目录读取、清理扫描 / 执行 / 恢复、索引统计与检索、分析 / 重复文件启动、文件打开 / 定位 / 复制 / 移动等阻塞操作会卡住 Win32 消息循环；磁盘繁忙与多次点击并发时表现为 Windows「未响应」。
+- `src-tauri/src/`：`disks.rs`、`fs_browse.rs`、`scan.rs`、`analysis.rs`、`duplicates.rs`、`cleanup.rs`、`search_index.rs`、`fileops.rs` 中的阻塞命令统一改为 `async` + `tauri::async_runtime::spawn_blocking`，原阻塞逻辑抽为 `*_sync` 私有函数，功能语义与安全保护规则不变。
+- 前端：`RealFilesBrowser.tsx` 增加加载令牌丢弃过期目录响应；`store/devices.ts` 复用并发卷读取 Promise，`pages/Overview.tsx` 改为复用 `useVolumes()` 与 `refresh`；`RealStoragePanel.tsx`、`RealCleanup.tsx` 增加 `useRef` 守卫阻止重复点击启动并发任务；`store/search.ts` 只接受最后一次检索结果并复用统计刷新请求。
+
 ### 变更（安装器替换为 WPF + WiX Setup.exe）
 
 - 接入新版安装器工程到 `installer/`：WPF 外壳 `Setup.exe`（.NET Framework 4.8，x64）+ WiX 3.14.1 编译的 `User.msi`（仅当前用户）/ `Machine.msi`（所有用户）+ 内嵌 WebView2 离线包；构建入口 `installer/scripts/Build.ps1`（必填 `-FileMindRoot`、`-WixBin`，可选 `-BuildApp`、`-WebView2Installer`、`-SignTool`），产物为 `Setup.exe` 与记录版本 / 架构 / payload 与 WebView2 SHA-256 / 签名状态的 `Setup.exe.json`。

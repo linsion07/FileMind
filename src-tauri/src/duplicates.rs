@@ -398,9 +398,21 @@ fn analyze_duplicates(
 }
 
 #[tauri::command]
-pub fn duplicates_scan(
+pub async fn duplicates_scan(
     app: AppHandle,
     registry: State<'_, ScanRegistry>,
+    root: String,
+    min_size: Option<u64>,
+) -> Result<String, String> {
+    let registry = registry.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || duplicates_scan_sync(app, registry, root, min_size))
+        .await
+        .map_err(|error| format!("无法开始重复文件识别：{error}"))?
+}
+
+fn duplicates_scan_sync(
+    app: AppHandle,
+    registry: ScanRegistry,
     root: String,
     min_size: Option<u64>,
 ) -> Result<String, String> {
@@ -416,7 +428,7 @@ pub fn duplicates_scan(
 
     let thread_app = app.clone();
     let thread_id = task_id.clone();
-    let thread_registry = registry.inner().clone();
+    let thread_registry = registry.clone();
     let threshold = min_size.unwrap_or(DEFAULT_MIN_SIZE).max(1);
     std::thread::spawn(move || {
         let result = analyze_duplicates(&path, &thread_id, threshold, &control, |value| {

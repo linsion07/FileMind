@@ -460,9 +460,20 @@ fn analyze_tree(
 }
 
 #[tauri::command]
-pub fn analyze_directory(
+pub async fn analyze_directory(
     app: AppHandle,
     registry: State<'_, ScanRegistry>,
+    root: String,
+) -> Result<String, String> {
+    let registry = registry.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || analyze_directory_sync(app, registry, root))
+        .await
+        .map_err(|error| format!("无法开始分析：{error}"))?
+}
+
+fn analyze_directory_sync(
+    app: AppHandle,
+    registry: ScanRegistry,
     root: String,
 ) -> Result<String, String> {
     let path = PathBuf::from(&root);
@@ -477,7 +488,7 @@ pub fn analyze_directory(
 
     let thread_app = app.clone();
     let thread_id = task_id.clone();
-    let thread_registry = registry.inner().clone();
+    let thread_registry = registry.clone();
     std::thread::spawn(move || {
         let result = analyze_tree(&path, &thread_id, &control, |value| {
             let _ = thread_app.emit("analysis://progress", &value);

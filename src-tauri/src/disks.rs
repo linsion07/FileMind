@@ -314,8 +314,12 @@ pub fn collect_volumes() -> Vec<VolumeInfo> {
 }
 
 #[tauri::command]
-pub fn list_volumes() -> Vec<VolumeInfo> {
-    collect_volumes()
+pub async fn list_volumes() -> Vec<VolumeInfo> {
+    // 卷枚举包含设备属性 IOCTL 与网络 / 光驱查询，可能阻塞较长时间，
+    // 必须放到阻塞线程池，避免卡住窗口主线程导致「未响应」。
+    tauri::async_runtime::spawn_blocking(collect_volumes)
+        .await
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
