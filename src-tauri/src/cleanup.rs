@@ -21,6 +21,9 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 use winapi::um::fileapi::GetCompressedFileSizeW;
 
+#[path = "cache_growth.rs"]
+pub(crate) mod growth;
+
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
 const MAX_MEASURE_FILES: u64 = 60_000;
 const PLAN_FILE_LIMIT: usize = 4_000;
@@ -322,10 +325,7 @@ fn push_seed(
     risk: &'static str,
     note: &'static str,
 ) {
-    if !path.is_dir() {
-        return;
-    }
-    if classify(&path).is_err() || chain_has_reparse(&path) {
+    if classify(&path).is_err() || chain_has_reparse(&path) || !path.is_dir() {
         return;
     }
     let key = normalize(&path);
@@ -343,7 +343,7 @@ fn push_seed(
 
 fn profile_dirs(root: &Path) -> Vec<PathBuf> {
     let mut profiles = Vec::new();
-    let Ok(entries) = fs::read_dir(root) else {
+    let Ok(entries) = profile_entries(root) else {
         return profiles;
     };
     for entry in entries.flatten().take(24) {
@@ -370,6 +370,9 @@ fn discover_generic(
     let Some(base) = base else {
         return;
     };
+    if chain_has_reparse(base) {
+        return;
+    }
     let mut queue: Vec<(PathBuf, usize)> = vec![(base.to_path_buf(), 0)];
     let mut visited = 0usize;
 
@@ -452,17 +455,17 @@ fn measure(path: &Path) -> (u64, u64, u64, bool) {
     (files, total, allocated, truncated)
 }
 
-fn discover_candidates() -> Vec<CleanupCandidate> {
-    let local = env_dir("LOCALAPPDATA");
-    let roaming = env_dir("APPDATA");
+fn discover_seeds(drive: Option<&str>) -> Vec<Seed> {
+    let on_drive = |path: &PathBuf| drive.map_or(true, |drive| under(&normalize(path), drive));
+    let local = env_dir("LOCALAPPDATA").filter(on_drive);
+    let roaming = env_dir("APPDATA").filter(on_drive);
     let mut seeds: Vec<Seed> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
 
-    if let Some(temp) = std::env::var_os("TEMP").map(PathBuf::from).or_else(|| {
-        local
-            .as_ref()
-            .map(|base| base.join("Temp"))
-    }) {
+    if let Some(temp) = env_dir("TEMP")
+        .filter(on_drive)
+        .or_else(|| local.as_ref().map(|base| base.join("Temp")))
+    {
         push_seed(
             &mut seeds,
             &mut seen,
@@ -519,7 +522,8 @@ fn discover_candidates() -> Vec<CleanupCandidate> {
             }
         }
 
-        if let Ok(profiles) = fs::read_dir(base.join("Mozilla").join("Firefox").join("Profiles")) {
+        let firefox_profiles = base.join("Mozilla").join("Firefox").join("Profiles");
+        if let Ok(profiles) = profile_entries(&firefox_profiles) {
             for entry in profiles.flatten().take(12) {
                 push_seed(
                     &mut seeds,
@@ -536,9 +540,19 @@ fn discover_candidates() -> Vec<CleanupCandidate> {
 
     discover_generic(local.as_deref(), &mut seeds, &mut seen);
     discover_generic(roaming.as_deref(), &mut seeds, &mut seen);
+    seeds
+}
 
+fn profile_entries(root: &Path) -> std::io::Result<fs::ReadDir> {
+    if chain_has_reparse(root) {
+        return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+    }
+    fs::read_dir(root)
+}
+
+fn discover_candidates() -> Vec<CleanupCandidate> {
     let mut candidates: Vec<CleanupCandidate> = Vec::new();
-    for seed in seeds {
+    for seed in discover_seeds(None) {
         let (files, total, allocated, truncated) = measure(&seed.path);
         if files == 0 {
             continue;
@@ -1297,6 +1311,8 @@ pub struct RestoreReport {
     pub failed_files: u64,
     pub restored_bytes: u64,
     pub failures: Vec<CleanupFailure>,
+    #[serde(skip)]
+    restored_paths: Vec<PathBuf>,
 }
 
 fn restore_batch_core(batch_id: &str, root: &Path) -> Result<RestoreReport, String> {
@@ -1313,6 +1329,7 @@ fn restore_batch_core(batch_id: &str, root: &Path) -> Result<RestoreReport, Stri
         failed_files: 0,
         restored_bytes: 0,
         failures: Vec::new(),
+        restored_paths: Vec::new(),
     };
 
     for item in manifest.items.iter_mut() {
@@ -1353,6 +1370,7 @@ fn restore_batch_core(batch_id: &str, root: &Path) -> Result<RestoreReport, Stri
                 item.restored_ms = now_ms();
                 report.restored_files += 1;
                 report.restored_bytes = report.restored_bytes.saturating_add(item.allocated_bytes);
+                report.restored_paths.push(original);
             }
             Err(reason) => {
                 report.failed_files += 1;
@@ -1675,7 +1693,11 @@ fn cleanup_execute_sync(
         }
         None => None,
     };
-    execute_roots_core(&roots, &quarantine, Some(&app), allow.as_ref())
+    let report = execute_roots_core(&roots, &quarantine, Some(&app), allow.as_ref())?;
+    if report.moved_files > 0 {
+        growth::request_refresh(&app);
+    }
+    Ok(report)
 }
 
 #[tauri::command]
@@ -1706,7 +1728,11 @@ pub async fn cleanup_restore(app: AppHandle, batch_id: String) -> Result<Restore
 
 fn cleanup_restore_sync(app: AppHandle, batch_id: String) -> Result<RestoreReport, String> {
     let quarantine = quarantine_root(&app)?;
-    restore_batch_core(&batch_id, &quarantine)
+    let report = restore_batch_core(&batch_id, &quarantine)?;
+    if !report.restored_paths.is_empty() {
+        growth::record_restore(&app, &report.restored_paths);
+    }
+    Ok(report)
 }
 
 #[tauri::command]
@@ -1742,7 +1768,11 @@ fn cleanup_trash_paths_sync(
     paths: Vec<String>,
 ) -> Result<TrashReport, String> {
     let quarantine = quarantine_root(&app)?;
-    trash_core(&paths, &quarantine)
+    let report = trash_core(&paths, &quarantine)?;
+    if report.moved_items > 0 {
+        growth::request_refresh(&app);
+    }
+    Ok(report)
 }
 
 /* ------------------------------------------------------------------ */

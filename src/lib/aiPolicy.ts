@@ -9,6 +9,7 @@
 
 export type LocalIntent =
   | "capacity"
+  | "cache-growth"
   | "cleanup"
   | "duplicates"
   | "large-files"
@@ -18,6 +19,7 @@ export type LocalIntent =
 
 export const LOCAL_INTENT_LABELS: Record<LocalIntent, string> = {
   capacity: "磁盘容量",
+  "cache-growth": "近期缓存增长",
   cleanup: "缓存清理",
   duplicates: "重复文件",
   "large-files": "大文件",
@@ -28,6 +30,7 @@ export const LOCAL_INTENT_LABELS: Record<LocalIntent, string> = {
 
 /** 匹配顺序即优先级：越具体的意图越靠前 */
 const INTENT_PATTERNS: { intent: LocalIntent; test: RegExp }[] = [
+  { intent: "cache-growth", test: /(?=.*(?:缓存|临时文件|cache))(?=.*(?:最近|近期|今天|过去|新增|新出现|增长|变大|增大|变多|24\s*小时|recent|growth))/i },
   { intent: "duplicates", test: /重复|副本|duplicate|同样的文件|相同文件/i },
   { intent: "large-files", test: /大文件|最大的文件|占空间|空间占用|体积最大|最占空间/i },
   { intent: "cleanup", test: /清理|缓存|垃圾|释放|腾出|删除|删掉/i },
@@ -39,6 +42,7 @@ const INTENT_PATTERNS: { intent: LocalIntent; test: RegExp }[] = [
 /** 本地规则即可回答的意图，不进入模型调用 */
 const LOCAL_ONLY_INTENTS: LocalIntent[] = [
   "capacity",
+  "cache-growth",
   "cleanup",
   "duplicates",
   "large-files",

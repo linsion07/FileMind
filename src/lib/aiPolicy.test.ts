@@ -31,6 +31,11 @@ describe("classifyLocalIntent", () => {
     expect(isLocallyAnswerable("你好")).toBe(false);
   });
 
+  it("近期缓存增长提问优先使用本地观察结果", () => {
+    expect(classifyLocalIntent("最近 24 小时哪些缓存占空间？")).toBe("cache-growth");
+    expect(isLocallyAnswerable("解释近期缓存增长")).toBe(true);
+  });
+
   it("空问题不归类为本地规则", () => {
     expect(classifyLocalIntent("   ")).toBe("unknown");
     expect(isLocallyAnswerable("")).toBe(false);

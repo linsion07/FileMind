@@ -1,7 +1,9 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
-import { useAppStore } from "@/store/app";
+import { toast, useAppStore } from "@/store/app";
 import { useDeviceStore } from "@/store/devices";
 import { useResolvedTheme } from "@/hooks/useResolvedTheme";
+import { formatBytes } from "@/lib/format";
+import { onCacheGrowth } from "@/services/cleanup";
 import { CommandPalette, Sidebar, TitleBar, Toolbar } from "@/components/layout";
 import { ToastViewport } from "@/components/ui";
 import {
@@ -83,6 +85,29 @@ export default function App() {
   useEffect(() => {
     document.documentElement.dataset.motion = motionEnabled ? "on" : "off";
   }, [motionEnabled]);
+
+  useEffect(() => {
+    let active = true;
+    let notified = false;
+    let unlisten: (() => void) | undefined;
+    void onCacheGrowth(({ scanning, report, error }) => {
+      if (!active || scanning || !report || error) return;
+      const bytes = report.changes.newBytes + report.changes.grownBytes;
+      if (bytes < 512 * 1024 * 1024) {
+        notified = false;
+      } else if (!notified && document.visibilityState === "visible") {
+        notified = true;
+        toast("C 盘缓存增长", `已观察到 ${formatBytes(bytes)} 的近期增长，可在「缓存清理」查看来源。`);
+      }
+    }).then((dispose) => {
+      if (active) unlisten = dispose;
+      else dispose();
+    }).catch(() => {});
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, []);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
