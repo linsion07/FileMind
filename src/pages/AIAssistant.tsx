@@ -33,6 +33,12 @@ import type { ChatMessage, ChatSession } from "@/data/types";
 import { cn } from "@/lib/utils";
 import { formatBytes, formatNumber } from "@/lib/format";
 import {
+  CACHE_EXPLANATION_QUESTION,
+  RECENT_CACHE_QUESTION,
+  cacheGrowthModelMessages,
+  describeCacheGrowth,
+} from "@/lib/cacheGrowth";
+import {
   LOCAL_INTENT_LABELS,
   classifyLocalIntent,
   computeCost,
@@ -49,7 +55,8 @@ import {
   type PriceCurrency,
 } from "@/lib/aiPolicy";
 import { findModel, priceKey, useAiStore, type AiRole, type AiUsageRecord } from "@/store/ai";
-import { cancelChat, chat, newRequestId } from "@/services/ai";
+import { cancelChat, chat, newRequestId, type ChatMessageInput } from "@/services/ai";
+import { readCacheGrowth } from "@/services/cleanup";
 import { isDesktop, listVolumes } from "@/services/system";
 import { toast, useAppStore } from "@/store/app";
 
@@ -78,6 +85,7 @@ interface ChatEntry extends ChatMessage {
   /** 可直接重试的原始问题 */
   retry?: string;
   error?: boolean;
+  cacheGrowth?: boolean;
 }
 
 interface Session extends Omit<ChatSession, "messages"> {
@@ -88,6 +96,7 @@ interface Session extends Omit<ChatSession, "messages"> {
 const quickPrompts = [
   "我现在的磁盘空间还剩多少？",
   "哪些缓存可以安全清理？",
+  RECENT_CACHE_QUESTION,
   "帮我检查一下是否存在重复文件",
   "怎样归档长期不用的文件？",
 ];
@@ -142,6 +151,7 @@ export default function AIAssistant() {
   const [activeRequest, setActiveRequest] = useState<string | null>(null);
   const [role, setRole] = useState<AiRole>("fast");
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [cachePreview, setCachePreview] = useState<{ sessionId: string; messages: ChatMessageInput[] } | null>(null);
   const [usageOpen, setUsageOpen] = useState(false);
   const [scopeDraft, setScopeDraft] = useState("");
   const [priceDraft, setPriceDraft] = useState({ input: "", output: "" });
@@ -284,13 +294,42 @@ export default function AIAssistant() {
         role: "assistant",
         content,
         source: "local",
+        cacheGrowth: intent === "cache-growth" && isDesktop,
         meta: `本地规则 · ${LOCAL_INTENT_LABELS[intent]} · 未调用大模型`,
       },
       sessionId,
     );
   };
 
-  const runAi = async (question: string, selectedRole: AiRole, sessionId: string) => {
+  const openCachePreview = async (sessionId: string) => {
+    if (busy) return;
+    if (!privacy.scopeDirectories.length) {
+      setUsageOpen(true);
+      toast("先选择允许分析的目录", "模型解读只使用覆盖到的缓存位置的类别统计。");
+      return;
+    }
+    setBusy(true);
+    try {
+      const { report, error } = await readCacheGrowth();
+      const messages = report && !error ? cacheGrowthModelMessages(report, privacy.scopeDirectories) : null;
+      if (messages) {
+        setCachePreview({ sessionId, messages });
+      } else {
+        toast("允许范围内暂无可解读的缓存增长", "可在「缓存清理」查看本地观察状态。");
+      }
+    } catch (error) {
+      toast("无法读取近期缓存记录", errorText(error), "warning");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runAi = async (
+    question: string,
+    selectedRole: AiRole,
+    sessionId: string,
+    prepared?: ChatMessageInput[],
+  ) => {
     const target = findModel(providers, roles[selectedRole]);
     const roleLabel = selectedRole === "fast" ? "快速模型" : "深度分析模型";
     const intent = classifyLocalIntent(question);
@@ -340,11 +379,11 @@ export default function AIAssistant() {
     }
 
     const cacheKey = createCacheKey({
-      question,
-      modelId: target.model.modelId,
+      question: prepared ? JSON.stringify(prepared) : question,
+      modelId: prepared ? `${target.provider.id}/${target.model.modelId}` : target.model.modelId,
       scope: privacy.scopeDirectories,
-      masked: privacy.maskPaths,
-      promptVersion: PROMPT_VERSION,
+      masked: prepared ? true : privacy.maskPaths,
+      promptVersion: prepared ? "cache-growth-v1" : PROMPT_VERSION,
     });
     const cached = findCachedAnswer(cache, cacheKey, Date.now());
     if (cached) {
@@ -377,7 +416,7 @@ export default function AIAssistant() {
       const requestId = await newRequestId();
       requestIdRef.current = requestId;
       setActiveRequest(requestId);
-      const messages = outgoingMessages(question);
+      const messages = prepared ?? outgoingMessages(question);
       const result = await chat({
         requestId,
         protocol: target.provider.protocol,
@@ -389,7 +428,7 @@ export default function AIAssistant() {
         maxTokens: target.provider.request.maxTokens,
         topP: target.provider.request.topP,
         timeoutMs: target.provider.request.timeoutMs,
-        extraBody: parseExtraBody(target.provider.request.extraBody),
+        extraBody: prepared ? undefined : parseExtraBody(target.provider.request.extraBody),
       });
       const promptTokens =
         result.promptTokens ?? estimateTokens(messages.map((message) => message.content).join("\n"));
@@ -440,7 +479,7 @@ export default function AIAssistant() {
             role: "assistant",
             content: `模型调用失败：${errorText(error)}\n\n本地文件管理功能不受影响。请检查 API Key、Base URL 与网络后重试，或直接使用本地规则结果。`,
             error: true,
-            retry: question,
+            retry: prepared ? undefined : question,
             meta: "调用失败 · 未写入缓存",
           },
           sessionId,
@@ -707,6 +746,22 @@ export default function AIAssistant() {
                           </Button>
                         ) : null}
                         {message.meta ? <div className="mt-1.5 text-[9.5px] text-ink-3">{message.meta}</div> : null}
+                        {message.cacheGrowth ? (
+                          <div className="mt-1.5 flex flex-wrap gap-1.5">
+                            <Button size="sm" variant="ghost" onClick={() => navigate("cache")}>
+                              打开缓存清理
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              icon={<Eye />}
+                              disabled={busy}
+                              onClick={() => void openCachePreview(active.id)}
+                            >
+                              预览模型解读
+                            </Button>
+                          </div>
+                        ) : null}
                       </div>
                     </div>
                   ),
@@ -852,7 +907,9 @@ export default function AIAssistant() {
                 : "未绑定模型，本次不会发起请求"}
             </div>
           </div>
-          {outgoingMessages(input.trim() || "（当前输入为空，仅展示系统提示与目录范围）").map(
+          {classifyLocalIntent(input) === "cache-growth" ? (
+            <p className="text-[12px] text-ink-2">这条问题会读取本机缓存记录，无需发送给模型。</p>
+          ) : outgoingMessages(input.trim() || "（当前输入为空，仅展示系统提示与目录范围）").map(
             (message, index) => (
               <div key={index} className="rounded-[7px] border border-line p-3">
                 <div className="mb-1 flex items-center justify-between text-[10px] text-ink-3">
@@ -868,6 +925,46 @@ export default function AIAssistant() {
           <p className="text-[10.5px] leading-relaxed text-ink-3">
             分析结果会按问题、模型与目录范围缓存在本机 30 分钟，命中缓存不会产生新的调用。
           </p>
+        </div>
+      </Dialog>
+
+      <Dialog
+        open={cachePreview !== null}
+        onClose={() => setCachePreview(null)}
+        title="发送缓存统计给模型"
+        description="请确认接收模型和下列消息。发送内容限于已允许目录中的缓存类别、文件数量和大小变化。"
+        width={560}
+        footer={
+          <>
+            <Button onClick={() => setCachePreview(null)}>取消</Button>
+            <Button
+              variant="primary"
+              disabled={busy || !binding?.provider.enabled || (quota.enabled && quotaInfo.exceeded)}
+              onClick={() => {
+                if (!cachePreview) return;
+                const { sessionId, messages } = cachePreview;
+                setCachePreview(null);
+                pushMessage({ role: "user", content: CACHE_EXPLANATION_QUESTION }, sessionId);
+                void runAi(CACHE_EXPLANATION_QUESTION, role, sessionId, messages);
+              }}
+            >
+              确认发送
+            </Button>
+          </>
+        }
+      >
+        <div className="scroll-thin max-h-[46vh] space-y-2.5 overflow-y-auto">
+          <p className="text-[12px] text-ink-2">
+            {!binding?.provider.enabled
+              ? "请先配置并绑定可用模型。"
+              : `目标模型 · ${binding.provider.name} · ${binding.model.modelId}`}
+          </p>
+          {quota.enabled && quotaInfo.exceeded ? <p className="text-[11px] text-warning">今日模型调用额度已用完。</p> : null}
+          {cachePreview?.messages.map((message) => (
+            <pre key={message.role} className="whitespace-pre-wrap rounded-md border border-line bg-panel-alt p-3 text-[11px] text-ink-2">
+              {message.content}
+            </pre>
+          ))}
         </div>
       </Dialog>
 
@@ -1086,6 +1183,15 @@ export default function AIAssistant() {
  * 不拼装任何演示设备或虚构容量。
  */
 async function buildLocalAnswer(intent: LocalIntent): Promise<string> {
+  if (intent === "cache-growth") {
+    if (!isDesktop) return "近期缓存增长需要在 FileMind 桌面端的「缓存清理」查看。";
+    try {
+      return describeCacheGrowth(await readCacheGrowth());
+    } catch {
+      return "暂时无法读取本机缓存观察记录，请在「缓存清理」重试。";
+    }
+  }
+
   if (intent === "capacity") {
     const volumes = await listVolumes().catch(() => []);
     const ready = volumes.filter((volume) => volume.ready && volume.totalBytes > 0);

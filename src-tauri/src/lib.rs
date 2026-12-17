@@ -29,6 +29,7 @@ pub fn run() {
             let handle = app.handle().clone();
             let registry = app.state::<IndexWatchRegistry>().inner().clone();
             std::thread::spawn(move || search_index::autostart_watch(&handle, &registry));
+            cleanup::growth::start(app.handle().clone());
             // 浮窗与 Alt+Space 热键：窗口先隐藏创建，热键线程独立注册
             quicklaunch::setup(app.handle());
             Ok(())
@@ -57,6 +58,8 @@ pub fn run() {
             ai::ai_delete_credential,
             ai::ai_credential_status,
             cleanup::cleanup_scan,
+            cleanup::growth::cleanup_cache_growth,
+            cleanup::growth::cleanup_refresh_cache_growth,
             cleanup::cleanup_plan,
             cleanup::cleanup_execute,
             cleanup::cleanup_quarantine_usage,

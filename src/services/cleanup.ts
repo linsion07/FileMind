@@ -147,6 +147,58 @@ export async function cleanupScan(): Promise<CleanupCandidate[]> {
   return invoke<CleanupCandidate[]>("cleanup_scan");
 }
 
+export interface CacheChanges {
+  newFiles: number;
+  newBytes: number;
+  grownFiles: number;
+  grownBytes: number;
+}
+
+export interface CacheGrowthRoot {
+  path: string;
+  currentBytes: number;
+  compared: boolean;
+  changes: CacheChanges;
+  examples: { path: string; newFile: boolean; addedBytes: number }[];
+}
+
+export interface CacheGrowthGroup {
+  label: string;
+  kind: "browser-cache" | "package-cache" | "app-cache" | "user-temp";
+  changes: CacheChanges;
+  roots: CacheGrowthRoot[];
+}
+
+export interface CacheGrowthReport {
+  scannedMs: number;
+  baselineMs: number;
+  comparedRoots: number;
+  skippedRoots: number;
+  changes: CacheChanges;
+  groups: CacheGrowthGroup[];
+}
+
+export interface CacheGrowthStatus {
+  scanning: boolean;
+  report: CacheGrowthReport | null;
+  error: string | null;
+}
+
+export async function readCacheGrowth(): Promise<CacheGrowthStatus> {
+  requireDesktop();
+  return invoke<CacheGrowthStatus>("cleanup_cache_growth");
+}
+
+export async function refreshCacheGrowth(): Promise<void> {
+  requireDesktop();
+  return invoke("cleanup_refresh_cache_growth");
+}
+
+export async function onCacheGrowth(handler: (status: CacheGrowthStatus) => void): Promise<UnlistenFn> {
+  if (!isDesktop) return () => {};
+  return listen<CacheGrowthStatus>("cleanup://cache-growth", (event) => handler(event.payload));
+}
+
 /** 清理前的完整预览：逐项列出将要隔离的文件，并标注保护原因。 */
 export async function cleanupPlan(roots: string[]): Promise<CleanupPlan> {
   requireDesktop();

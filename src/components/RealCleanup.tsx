@@ -15,6 +15,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { PageHeader } from "@/components/layout";
+import { RecentCacheGrowth } from "@/components/RecentCacheGrowth";
 import {
   Badge,
   Button,
@@ -274,29 +275,33 @@ export function RealCleanup() {
     setIncludePaths(checked ? new Set(planAllowed.map((file) => file.path)) : new Set());
   };
 
-  const openPreview = async () => {
-    if (selectedCandidates.length === 0 || phase !== "ready") return;
+  const preparePreview = async (roots: string[], selectAll: boolean) => {
+    if (roots.length === 0 || scanningRef.current || runningRef.current) return;
+    scanningRef.current = true;
     setPhase("previewing");
     setPlan(null);
     setIncludePaths(new Set());
     setPreviewOpen(true);
     try {
-      const nextPlan = await cleanupPlan(selectedCandidates.map((item) => item.path));
+      const nextPlan = await cleanupPlan(roots);
       setPlan(nextPlan);
-      // 默认勾选全部可隔离文件；受保护文件始终不可选
       setIncludePaths(
-        new Set(nextPlan.files.filter((file) => !file.protectedReason).map((file) => file.path)),
+        new Set(selectAll ? nextPlan.files.filter((file) => !file.protectedReason).map((file) => file.path) : []),
       );
-      setPhase("ready");
     } catch (error) {
       setPreviewOpen(false);
-      setPhase("ready");
       toast("生成预览失败", error instanceof Error ? error.message : String(error), "danger");
+    } finally {
+      setPhase(phase);
+      scanningRef.current = false;
     }
   };
 
+  const openPreview = () =>
+    preparePreview(selectedCandidates.map((item) => item.path), true);
+
   const executeCleanup = async () => {
-    if (selectedCandidates.length === 0) return;
+    if (!plan || runningRef.current) return;
     const include = planAllowed
       .filter((file) => includePaths.has(file.path))
       .map((file) => file.path);
@@ -307,7 +312,7 @@ export function RealCleanup() {
     runningRef.current = true;
     try {
       const result = await cleanupExecute(
-        selectedCandidates.map((item) => item.path),
+        plan.roots.map((root) => root.root),
         include,
       );
       setReport(result);
@@ -427,6 +432,11 @@ export function RealCleanup() {
             </Button>
           </>
         }
+      />
+
+      <RecentCacheGrowth
+        previewDisabled={phase === "scanning" || phase === "previewing" || phase === "cleaning"}
+        onPreview={(path) => void preparePreview([path], false)}
       />
 
       {phase === "result" && report ? (
@@ -684,7 +694,7 @@ export function RealCleanup() {
         }
       >
         {!plan ? (
-          <div className="py-6 text-center text-[12px] text-ink-3">正在扫描并将发送的文件清单…</div>
+          <div className="py-6 text-center text-[12px] text-ink-3">正在读取本机文件清单…</div>
         ) : (
           <div className="space-y-2.5">
             <div className="grid grid-cols-3 gap-2">

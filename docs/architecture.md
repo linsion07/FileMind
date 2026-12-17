@@ -211,3 +211,9 @@ services/ai.ts ──invoke──► src-tauri/src/ai.rs
 - 隔离区 `<app_data_dir>/quarantine/<batchId>/files/` + `manifest.json`（操作日志兼恢复清单）；恢复时原位置已存在则该项失败并保留副本。
 - 隔离操作不改变磁盘可用空间，`freedBytes` 恒为 0；只有 `cleanup_purge(confirm=true)` 才统计实际释放。
 - 浏览器端 `Cache.tsx` 只展示「需在桌面端运行」说明，不提供演示状态机；桌面端渲染 `RealCleanup.tsx`，页面不直接调用 `invoke`。
+
+### 11.1 近期缓存增长
+
+- `cache_growth.rs` 与清理扫描共用位置发现和保护规则。后台线程串行采样 C 盘已识别目录，每 5 分钟或在手动刷新、隔离、恢复后唤醒。每次最多尝试 32 个位置，限制文件目录条目数和扫描时长。
+- 当前文件大小和近期变化保存于应用数据目录的 `cache-growth.db`。首次比较前建立基线。按近 24 小时内首次观察到的变更前大小与当前大小比较。已离开原位置的文件不计入汇总，读取不完整的位置不更新基线。
+- `cleanup_cache_growth` 返回最新状态，`cleanup_refresh_cache_growth` 请求刷新，`cleanup://cache-growth` 通知主窗口。清理预览、隔离和恢复沿用现有命令。
